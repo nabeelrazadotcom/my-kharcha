@@ -1,4 +1,4 @@
-// Replace this whole object with the config from your Firebase project
+// Public Firebase web configuration. Restrict access and validate writes with Firestore rules.
 export default {
   apiKey: "AIzaSyCj6Jq2SnUW9OeLcd9qQPhTV2tryns4DqE",
   authDomain: "my-kharcha-4d547.firebaseapp.com",
