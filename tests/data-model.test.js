@@ -83,4 +83,15 @@ describe("account and month summaries", () => {
     expect(validateBackup(backup)).toMatch(/account that is missing/);
     expect(validateBackup({ ...backup, settings: null })).toMatch(/backup is not supported/i);
   });
+
+  it("preserves valid legacy settings with more accounts and larger account names", () => {
+    const legacy = createDefaultSettings();
+    legacy.accounts = Array.from({ length: 31 }, (_, index) => ({
+      id: `legacy-${index}`,
+      name: index === 0 ? "A".repeat(90) : `Account ${index}`,
+      start: 0,
+    }));
+    legacy.limit = 2_000_000_000_000;
+    expect(normalizeSettings(legacy)).toEqual(legacy);
+  });
 });

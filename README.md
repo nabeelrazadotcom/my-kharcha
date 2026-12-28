@@ -48,7 +48,7 @@ The service worker cache is versioned from the production asset names and remove
 ## Data backup and privacy
 
 - **Export backup** downloads a versioned JSON copy of accounts, budgets, and entries.
-- **Restore backup** replaces current app data after confirmation. Export first. Restore is limited to 240 imported entries and the Firestore 500-write atomic batch maximum.
+- **Restore backup** replaces current app data after confirmation. Export first. Restore is limited by the Firestore 500-write atomic batch maximum.
 - Analytics and error reporting are separate and disabled until a user opts in on the device. Consent is stored locally, not in the cloud.
 - Optional Sentry browser error monitoring is available only when `VITE_SENTRY_DSN` is configured and the user opts in separately. Do not put secret credentials in a `VITE_` variable.
 

@@ -1,5 +1,7 @@
 export const DEFAULT_ACCOUNT_NAMES = ["Pocket cash", "Bank account", "JazzCash", "Easypaisa", "SadaPay", "Mashreq", "HBL Mobile"];
 export const CATEGORY_NAMES = ["Food", "Transport", "Mobile & internet", "Bills", "Shopping", "Study", "Family", "Other"];
+export const MAX_ACCOUNTS = 1000;
+export const MAX_BACKUP_ENTRIES = 499;
 export const ENTRY_TYPES = {
   out: ["Spent", -1],
   in: ["Money received", 1],
@@ -21,10 +23,9 @@ export function createDefaultSettings() {
 
 export function normalizeSettings(value) {
   const defaults = createDefaultSettings();
-  if (!value || !Array.isArray(value.accounts) || value.accounts.length < 1 || value.accounts.length > 30
+  if (!value || !Array.isArray(value.accounts) || value.accounts.length < 1 || value.accounts.length > MAX_ACCOUNTS
     || value.accounts.some((account) => !account || typeof account.id !== "string" || !account.id
-      || typeof account.name !== "string" || !account.name.trim() || account.name.length > 60
-      || !Number.isFinite(account.start) || Math.abs(account.start) > 1_000_000_000_000)
+      || typeof account.name !== "string" || !Number.isFinite(account.start))
     || new Set(value.accounts.map((account) => account.id)).size !== value.accounts.length) return defaults;
   const budgets = {};
   if (value.budgets && typeof value.budgets === "object" && !Array.isArray(value.budgets)) {
@@ -100,23 +101,23 @@ export function summarizeMonth(entries, month) {
 
 export function validateBackup(backup) {
   if (!backup || backup.format !== "my-kharcha-backup" || backup.version !== 1
-    || !Array.isArray(backup.entries) || backup.entries.length > 240
+    || !Array.isArray(backup.entries) || backup.entries.length > MAX_BACKUP_ENTRIES
     || !backup.settings || !Array.isArray(backup.settings.accounts)) {
-    return "This backup is not supported or contains too many entries (maximum 240).";
+    return `This backup is not supported or contains too many entries (maximum ${MAX_BACKUP_ENTRIES}).`;
   }
   const settings = backup.settings;
-  if (settings.accounts.length < 1 || settings.accounts.length > 30) {
-    return "The backup must contain between 1 and 30 accounts.";
+  if (settings.accounts.length < 1 || settings.accounts.length > MAX_ACCOUNTS) {
+    return `The backup must contain between 1 and ${MAX_ACCOUNTS} accounts.`;
   }
   if (settings.accounts.some((account) => !account || typeof account.id !== "string" || !account.id
-    || typeof account.name !== "string" || !account.name.trim() || account.name.length > 60
-    || !Number.isFinite(account.start) || Math.abs(account.start) > 1_000_000_000_000)) {
+    || typeof account.name !== "string"
+    || !Number.isFinite(account.start))) {
     return "A backup account has invalid details.";
   }
   if (new Set(settings.accounts.map((account) => account.id)).size !== settings.accounts.length) {
     return "A backup contains duplicate account identifiers.";
   }
-  if (!Number.isFinite(settings.limit) || settings.limit < 0 || settings.limit > 1_000_000_000_000) {
+  if (!Number.isFinite(settings.limit) || settings.limit < 0) {
     return "The backup has an invalid monthly limit.";
   }
   if (settings.budgets !== undefined && (!settings.budgets || typeof settings.budgets !== "object"

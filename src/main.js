@@ -5,7 +5,7 @@ import {
 } from "firebase/auth";
 import { app, auth, getDatabase } from "./firebase-client.js";
 import {
-  CATEGORY_NAMES, ENTRY_TYPES, calculateBalance, createDefaultSettings,
+  CATEGORY_NAMES, ENTRY_TYPES, MAX_ACCOUNTS, calculateBalance, createDefaultSettings,
   normalizeSettings, summarizeMonth, validateEntry, validateBackup,
 } from "./data-model.js";
 
@@ -460,7 +460,9 @@ document.addEventListener("click", async (event) => {
     `<input name="name" maxlength="60" placeholder="Account name" required>`,
     async (values) => {
       const name = values.name.trim();
-      if (!name || state.accounts.length >= 30) throw new Error("Account name is required (maximum 30 accounts).");
+      if (!name || state.accounts.length >= MAX_ACCOUNTS) {
+        throw new Error(`Account name is required (maximum ${MAX_ACCOUNTS} accounts).`);
+      }
       await saveSettings({ ...state, accounts: [...state.accounts, { id: crypto.randomUUID(), name, start: 0 }] });
     });
   if (button.dataset.account) {

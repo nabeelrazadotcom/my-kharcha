@@ -34,10 +34,9 @@ service cloud.firestore {
         && data.id == 'settings'
         && data.accounts is list
         && data.accounts.size() > 0
-        && data.accounts.size() <= 30
+        && data.accounts.size() <= 1000
         && data.limit is number
         && data.limit >= 0
-        && data.limit <= 1000000000000
         && (!('budgets' in data) || validBudgets(data.budgets));
     }
 
