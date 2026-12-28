@@ -11,12 +11,14 @@
   </head>
   <body>
     <main id="view" aria-live="polite">Loading your money…</main>
+    <p id="status" role="status" aria-live="polite" hidden></p>
     <nav aria-label="Primary navigation" hidden>
       <div>
         <button id="add" class="primary" type="button" disabled>Add entry</button>
         <button data-tab="home" type="button">Home</button>
         <button data-tab="history" type="button">History</button>
         <button data-tab="loans" type="button">Loans</button>
+        <button data-tab="reports" type="button">Reports</button>
       </div>
     </nav>
     <dialog id="dlg" aria-labelledby="dialog-title"></dialog>
