@@ -23,6 +23,43 @@ export async function deleteEntry(db, userId, id) {
   await deleteDoc(doc(db, `users/${userId}/items`, id));
 }
 
+export async function applyNextDueRecurringEntry(db, userId, currentMonth) {
+  const collectionRef = collection(db, `users/${userId}/items`);
+  const settingsRef = doc(collectionRef, "settings");
+  return runTransaction(db, async (transaction) => {
+    const settingsSnapshot = await transaction.get(settingsRef);
+    const current = normalizeSettings(settingsSnapshot.exists() ? settingsSnapshot.data() : null);
+    const rule = current.recurring.find((item) => item.nextMonth <= currentMonth);
+    if (!rule) return false;
+    if (rule.active !== false) {
+      const entryId = `rec_${rule.id}_${rule.nextMonth}`;
+      const entryRef = doc(collectionRef, entryId);
+      const entrySnapshot = await transaction.get(entryRef);
+      if (!entrySnapshot.exists()) {
+        transaction.set(entryRef, {
+          id: entryId,
+          type: rule.type,
+          amt: rule.amt,
+          acc: rule.acc,
+          date: `${rule.nextMonth}-${String(rule.day).padStart(2, "0")}`,
+          note: rule.note,
+          ...(rule.type === "out" ? { cat: rule.cat } : {}),
+        });
+      }
+    }
+    const [year, month] = rule.nextMonth.split("-").map(Number);
+    const nextDate = new Date(year, month, 1);
+    const nextMonth = `${nextDate.getFullYear()}-${String(nextDate.getMonth() + 1).padStart(2, "0")}`;
+    transaction.set(settingsRef, {
+      ...current,
+      recurring: current.recurring.map((item) => item.id === rule.id
+        ? { ...item, ...(rule.active === false ? {} : { lastGenerated: rule.nextMonth }), nextMonth }
+        : item),
+    });
+    return true;
+  });
+}
+
 export async function updateSettings(db, userId, update) {
   const reference = doc(db, `users/${userId}/items/settings`);
   await runTransaction(db, async (transaction) => {
@@ -53,7 +90,7 @@ export async function restoreBackup(db, userId, backup, currentDocuments) {
   await batch.commit();
 }
 
-export async function saveCategoryBudget(db, userId, category, amount) {
+export async function saveCategoryBudget(db, userId, category, amount, currency) {
   if (!CATEGORY_NAMES.includes(category) || !Number.isFinite(amount)
     || amount < 0 || amount > 1_000_000_000_000) {
     throw new Error("Category budget is invalid.");
@@ -62,6 +99,6 @@ export async function saveCategoryBudget(db, userId, category, amount) {
     const budgets = { ...current.budgets };
     if (amount === 0) delete budgets[category];
     else budgets[category] = amount;
-    return { ...current, budgets };
+    return { ...current, budgets, budgetsCurrency: currency || current.budgetsCurrency || "PKR" };
   });
 }

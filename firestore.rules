@@ -29,20 +29,23 @@ service cloud.firestore {
     }
 
     function validSettings(data) {
-      return data.keys().hasOnly(['id', 'accounts', 'limit', 'budgets'])
+      return data.keys().hasOnly(['id', 'accounts', 'limit', 'budgets', 'displayCurrency', 'limitCurrency', 'budgetsCurrency', 'recurring'])
         && data.keys().hasAll(['id', 'accounts', 'limit'])
         && data.id == 'settings'
         && data.accounts is list
-        && data.accounts.size() > 0
         && data.accounts.size() <= 1000
         && data.limit is number
         && data.limit >= 0
+        && (!('displayCurrency' in data) || (data.displayCurrency is string && data.displayCurrency.matches('^[A-Z0-9]{3,5}$')))
+        && (!('limitCurrency' in data) || (data.limitCurrency is string && data.limitCurrency.matches('^[A-Z0-9]{3,5}$')))
+        && (!('budgetsCurrency' in data) || (data.budgetsCurrency is string && data.budgetsCurrency.matches('^[A-Z0-9]{3,5}$')))
+        && (!('recurring' in data) || (data.recurring is list && data.recurring.size() <= 100))
         && (!('budgets' in data) || validBudgets(data.budgets));
     }
 
     function validEntry(data, entryId) {
       return data.keys().hasOnly([
-          'id', 'type', 'amt', 'acc', 'date', 'note', 'to', 'cat', 'person'
+          'id', 'type', 'amt', 'acc', 'date', 'note', 'to', 'toAmt', 'cat', 'person'
         ])
         && data.keys().hasAll(['id', 'type', 'amt', 'acc', 'date', 'note'])
         && data.id == entryId
@@ -60,6 +63,8 @@ service cloud.firestore {
         && (data.type == 'move'
           ? (data.to is string && data.to.size() > 0 && data.to != data.acc)
           : !('to' in data))
+        && (!('toAmt' in data)
+          || (data.type == 'move' && data.toAmt is number && data.toAmt > 0 && data.toAmt <= 1000000000000))
         && (data.type != 'out'
           ? !('cat' in data)
           : data.cat in [

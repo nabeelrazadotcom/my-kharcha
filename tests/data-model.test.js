@@ -63,6 +63,7 @@ describe("account and month summaries", () => {
 
   it("normalizes existing settings without breaking backups from before budgets", () => {
     const oldSettings = createDefaultSettings();
+    oldSettings.accounts = [{ id: "cash", name: "Pocket cash", start: 0 }];
     delete oldSettings.budgets;
     expect(normalizeSettings(oldSettings).budgets).toEqual({});
     expect(validateBackup({
