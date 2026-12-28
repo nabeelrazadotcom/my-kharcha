@@ -10,9 +10,17 @@ import {
 } from "./data-model.js";
 
 const $ = (selector) => document.querySelector(selector);
-const COLORS = ["#2f8f5b", "#2f6fb0", "#c2412d", "#3aa35a", "#d9772b", "#7a52a8", "#0f8a8a"];
+const COLORS = ["#d51f3b", "#ed5a44", "#e7b800", "#a52b49", "#da6c27", "#85506c", "#b78b00"];
 const ANALYTICS_CONSENT_KEY = "kharcha-analytics-consent";
 const ERROR_CONSENT_KEY = "kharcha-error-monitoring-consent";
+const ICONS = {
+  wallet: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H20v16H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 7h13a3 3 0 0 1 3 3v1h-5a2 2 0 0 0 0 4h5"/><path d="M15 13h.01"/></svg>',
+  plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+  arrow: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h13v13"/><path d="M20 7 9 18l-5-5"/></svg>',
+  receipt: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>',
+  chart: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/></svg>',
+  empty: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h4"/></svg>',
+};
 let tx = [];
 let documents = [];
 let state = createDefaultSettings();
@@ -85,6 +93,7 @@ function loadDocuments(nextDocuments) {
   tx = documents.filter((document) => document.id !== "settings");
   tx.sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
   $("#add").disabled = false;
+  $("#view").setAttribute("aria-busy", "false");
   render();
 }
 
@@ -133,10 +142,11 @@ async function saveSettings(nextState = state) {
 function transactionLine(entry) {
   const sign = entry.type === "move" ? 0 : ENTRY_TYPES[entry.type]?.[1] || 0;
   const label = entry.note || (entry.type === "out" ? entry.cat : ENTRY_TYPES[entry.type]?.[0] || "Entry");
-  return `<div class="row"><div><b>${escapeHtml(label)}</b><br><small>${escapeHtml(entry.date)}, ${escapeHtml(accountName(entry.acc))}
-    ${entry.to ? ` to ${escapeHtml(accountName(entry.to))}` : ""}${entry.person ? `, ${escapeHtml(entry.person)}` : ""}</small></div>
-    <div><b class="${sign > 0 ? "in" : sign < 0 ? "out" : ""}">${formatRs(entry.amt)}</b>
-    <button type="button" data-delete="${escapeHtml(entry.id)}" aria-label="Delete ${escapeHtml(label)}">Delete</button></div></div>`;
+  return `<article class="entry-item"><span class="entry-icon">${ICONS.receipt}</span>
+    <div class="item-copy"><b>${escapeHtml(label)}</b><small>${escapeHtml(entry.date)} · ${escapeHtml(accountName(entry.acc))}
+    ${entry.to ? ` → ${escapeHtml(accountName(entry.to))}` : ""}${entry.person ? ` · ${escapeHtml(entry.person)}` : ""}</small></div>
+    <div class="entry-actions"><b class="item-amount ${sign > 0 ? "in" : sign < 0 ? "out" : ""}">${formatRs(entry.amt)}</b>
+    <button class="delete-entry" type="button" data-delete="${escapeHtml(entry.id)}" aria-label="Delete ${escapeHtml(label)}">Delete</button></div></article>`;
 }
 
 function openLoans() {
@@ -148,6 +158,18 @@ function openLoans() {
   return Object.entries(loans).filter(([, amount]) => Math.abs(amount) > 0.001);
 }
 
+function pageHeader(title, subtitle) {
+  return `<header class="app-topbar">
+    <div class="brand"><span class="brand-mark">${ICONS.wallet}</span>
+      <span><span class="brand-name">Kharcha</span><span class="brand-caption">Your money, in balance</span></span></div>
+    <span class="privacy-chip"><span aria-hidden="true"></span> Private to you</span>
+  </header><h1 class="page-heading">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p>`;
+}
+
+function emptyState(title, message, icon = ICONS.empty) {
+  return `<div class="empty-state">${icon}<b>${escapeHtml(title)}</b><p>${escapeHtml(message)}</p></div>`;
+}
+
 function renderHome() {
   const month = today().slice(0, 7);
   const { spent, categories } = summarizeMonth(tx, month);
@@ -155,42 +177,73 @@ function renderHome() {
   const progress = limit ? spent / limit : 0;
   const now = new Date();
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
-  let html = `<small>Total money you have</small><h1>${formatRs(state.accounts.reduce((sum, account) => sum + balance(account), 0))}</h1>
-    <h2>Spent this month: ${formatRs(spent)}</h2>`;
-  if (limit) {
-    html += `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${spent}">
-      <i style="width:${Math.min(progress, 1) * 100}%;background:var(--${progress >= 1 ? "bad" : progress >= .8 ? "warn" : "go"})"></i></div>
-      <p class="${progress >= 1 ? "out" : ""}">${progress >= 1 ? `Over your limit by ${formatRs(spent - limit)}` :
-      `${progress >= .8 ? "Careful, almost at your limit. " : ""}${formatRs(limit - spent)} left, about ${formatRs(Math.floor((limit - spent) / daysLeft))} a day`}</p><br>`;
-  }
-  html += `<button id="transfer" class="primary" type="button">Transfer money</button><br><br>
-    <button id="limit" type="button">${limit ? "Change" : "Set"} monthly limit</button>
-    <h2>Accounts</h2><small>Tap one to set its balance</small>
-    <div class="grid">${state.accounts.map((account, index) =>
-      `<button class="acc" type="button" style="--c:${COLORS[index % COLORS.length]}" data-account="${escapeHtml(account.id)}">
-        ${escapeHtml(account.name)}<b>${formatRs(balance(account))}</b></button>`).join("")}
-      <button id="new-account" type="button">Add account</button></div>
-    <h2>Category budgets</h2><small>Set monthly targets in Reports.</small>
-    ${categories.slice(0, 3).map(([category, amount]) => {
-      const budget = state.budgets[category];
-      return `<div class="row"><span>${escapeHtml(category)}</span>
-        <span>${formatRs(amount)}${budget ? ` / ${formatRs(budget)}` : ""}</span></div>`;
-    }).join("")}
-    <h2>Data and privacy</h2>
-    <div class="grid"><button id="export" type="button">Export backup</button><button id="import" type="button">Restore backup</button></div>
-    <button id="analytics-toggle" type="button">${analyticsEnabled() ? "Disable" : "Enable"} analytics</button>
-    <button id="error-monitoring-toggle" type="button" ${import.meta.env.VITE_SENTRY_DSN ? "" : "disabled"}>
-      ${import.meta.env.VITE_SENTRY_DSN
-        ? `${localStorage.getItem(ERROR_CONSENT_KEY) === "true" ? "Disable" : "Enable"} error reporting`
-        : "Error reporting is not configured"}
-    </button>
-    <small>These are separate optional services. Analytics shares usage events with Firebase; error reports share stack traces with Sentry. Both are off by default.</small>
-    ${activeUser && !activeUser.emailVerified ? `<p class="warning" role="status">Verify your email to help secure account recovery. <button id="verify-email" type="button">Resend verification</button></p>` : ""}
-    <br><button id="logout" type="button">Sign out</button>`;
-  if (categories.length) {
-    html += "<h2>Where it went this month</h2>" + categories.map(([category, amount]) =>
-      `<div class="row"><span>${escapeHtml(category)}</span><b>${formatRs(amount)}</b></div>`).join("");
-  }
+  const total = state.accounts.reduce((sum, account) => sum + balance(account), 0);
+  const remaining = limit - spent;
+  const accountCards = state.accounts.map((account, index) =>
+    `<button class="account-card" type="button" data-account="${escapeHtml(account.id)}" aria-label="Set balance for ${escapeHtml(account.name)}, ${escapeHtml(formatRs(balance(account)))}">
+      <span class="account-name"><i class="account-dot" style="--account-color:${COLORS[index % COLORS.length]}"></i>
+        <span>${escapeHtml(account.name)}</span></span>
+      <b class="account-balance">${formatRs(balance(account))}</b></button>`).join("");
+  const overviewCategories = categories.slice(0, 4).map(([category, amount]) => {
+    const budget = Number(state.budgets[category]) || 0;
+    return `<div class="category-item"><span class="item-copy"><b>${escapeHtml(category)}</b>
+      ${budget ? `<small>${formatRs(amount)} of ${formatRs(budget)} budget</small>` : ""}</span>
+      <b class="item-amount">${formatRs(amount)}</b></div>`;
+  }).join("");
+  let html = `<div class="dashboard-grid">
+    <section class="dashboard-section hero-section">
+      <div class="surface-card hero-card">
+        <span class="eyebrow">TOTAL BALANCE</span>
+        <p class="hero-total">${formatRs(total)}</p>
+        <div class="hero-divider"></div>
+        <div class="hero-meta"><div class="hero-stat"><span>Spent this month</span><b>${formatRs(spent)}</b></div>
+          ${limit ? `<div class="hero-stat"><span>${remaining >= 0 ? "Still available" : "Over monthly limit"}</span><b>${formatRs(Math.abs(remaining))}</b></div>` : `<div class="hero-stat"><span>Monthly limit</span><b>Not set</b></div>`}
+        </div>
+        ${limit ? `<div class="limit-panel"><div class="bar" role="progressbar" aria-label="Monthly spending limit"
+          aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${spent}">
+          <i style="width:${Math.min(progress, 1) * 100}%;background:${progress >= 1 ? "var(--bad)" : "var(--gold)"}"></i></div>
+          <p>${progress >= 1 ? `Over your limit by ${formatRs(spent - limit)}` :
+          `${progress >= .8 ? "Getting close. " : ""}${formatRs(remaining)} left · about ${formatRs(Math.floor(remaining / daysLeft))} per day`}</p>
+        </div>` : ""}
+      </div>
+    </section>
+    <section class="dashboard-section">
+      <div class="section-heading"><div><h2>Your accounts</h2><p>Tap an account to update its balance</p></div>
+        <button id="new-account" class="icon-button" type="button" aria-label="Add account">${ICONS.plus}</button></div>
+      <div class="account-grid">${accountCards}<button id="new-account-card" class="account-add" type="button">${ICONS.plus}<span>Add account</span></button></div>
+    </section>
+    <section class="dashboard-section overview-column">
+      <div class="section-heading"><div><h2>Quick actions</h2><p>Move money or set a monthly target</p></div></div>
+      <div class="quick-actions">
+        <button id="transfer" class="primary quick-action" type="button">${ICONS.arrow}<span>Transfer money</span></button>
+        <button id="limit" class="secondary quick-action" type="button">${ICONS.chart}<span>${limit ? "Edit monthly limit" : "Set monthly limit"}</span></button>
+      </div>
+      <div class="surface-card overview-card">
+        <div class="section-heading"><div><h2>Spending this month</h2><p>${new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</p></div></div>
+        ${overviewCategories || emptyState("A fresh start", "Your spending categories will show up here as you add expenses.")}
+        ${categories.length > 4 ? `<button class="text-action" type="button" data-tab="reports">See full report</button>` : ""}
+      </div>
+    </section>
+    <section class="dashboard-section wide">
+      <details class="surface-card disclosure">
+        <summary>Data, privacy & account</summary>
+        <div class="disclosure-content">
+          <div class="grid"><button id="export" class="secondary" type="button">Export backup</button>
+            <button id="import" class="secondary" type="button">Restore backup</button></div>
+          <button id="analytics-toggle" class="secondary" type="button">${analyticsEnabled() ? "Disable" : "Enable"} analytics</button>
+          <button id="error-monitoring-toggle" class="secondary" type="button" ${import.meta.env.VITE_SENTRY_DSN ? "" : "disabled"}>
+            ${import.meta.env.VITE_SENTRY_DSN
+              ? `${localStorage.getItem(ERROR_CONSENT_KEY) === "true" ? "Disable" : "Enable"} error reporting`
+              : "Error reporting is not configured"}
+          </button>
+          <small>Analytics and error reporting are separate optional services. Data stays off-device only in your Firebase account.</small>
+          ${activeUser && !activeUser.emailVerified ? `<p class="warning" role="status">Verify your email to help secure account recovery.
+            <button id="verify-email" class="secondary" type="button">Resend verification</button></p>` : ""}
+          <button id="logout" class="secondary" type="button">Sign out</button>
+        </div>
+      </details>
+    </section>
+  </div>`;
   return html;
 }
 
@@ -201,35 +254,51 @@ function renderReports() {
   const amounts = new Map(categories);
   const reportCategories = CATEGORY_NAMES.map((category) => [category, amounts.get(category) || 0]);
   const totalBudget = Object.values(state.budgets).reduce((sum, amount) => sum + (Number(amount) || 0), 0);
-  return `<h2>Monthly report</h2>
-    <div class="month-picker"><button id="previous-month" type="button" aria-label="Previous month">‹</button>
-    <b>${escapeHtml(monthLabel)}</b><button id="next-month" type="button" aria-label="Next month">›</button></div>
-    <p>Total spent: <b>${formatRs(spent)}</b></p>
-    ${totalBudget ? `<p>Budgets used: ${formatRs(spent)} of ${formatRs(totalBudget)}</p>` : ""}
-    <h2>Spending by category</h2>
+  const noExpenses = !spent;
+  return `<section class="surface-card report-card">
+    <div class="report-controls">
+      <button id="previous-month" class="icon-button" type="button" aria-label="Previous month">‹</button>
+      <b>${escapeHtml(monthLabel)}</b>
+      <button id="next-month" class="icon-button" type="button" aria-label="Next month">›</button>
+    </div>
+    <div class="report-total"><span class="eyebrow">TOTAL SPENT</span><strong>${formatRs(spent)}</strong>
+      ${totalBudget ? `<small>Category budgets total ${formatRs(totalBudget)}</small>` : "<small>Set category budgets to plan your month.</small>"}
+    </div>
+    <h2 class="section-title">By category</h2>
+    ${noExpenses ? emptyState("No spending yet", "Add expenses to see your monthly category breakdown.") : ""}
     ${reportCategories.map(([category, amount]) => {
       const budget = Number(state.budgets[category]) || 0;
       const ratio = budget ? amount / budget : 0;
-      return `<div class="row report-row"><div><b>${escapeHtml(category)}</b><br>
+      return `<div class="report-row"><div class="item-copy"><b>${escapeHtml(category)}</b>
         <small>${formatRs(amount)}${budget ? ` of ${formatRs(budget)}` : " · no budget set"}</small>
-        ${budget ? `<div class="bar"><i style="width:${Math.min(ratio, 1) * 100}%;background:var(--${ratio >= 1 ? "bad" : "go"})"></i></div>` : ""}
-        </div><button type="button" data-budget="${escapeHtml(category)}">${budget ? "Edit" : "Set"} budget</button></div>`;
-    }).join("")}`;
+        ${budget ? `<div class="bar"><i style="width:${Math.min(ratio, 1) * 100}%;background:${ratio >= 1 ? "var(--bad)" : "var(--gold-chart)"}"></i></div>` : ""}
+        </div><button class="secondary report-budget-edit" type="button" data-budget="${escapeHtml(category)}">${budget ? "Edit" : "Set"}</button></div>`;
+    }).join("")}
+  </section>`;
 }
 
 function render() {
   document.querySelectorAll("[data-tab]").forEach((button) =>
     button.setAttribute("aria-current", String(button.dataset.tab === tab)));
-  if (tab === "home") $("#view").innerHTML = renderHome();
-  else if (tab === "history") {
-    $("#view").innerHTML = "<h2>History</h2>" + (tx.slice(0, 200).map(transactionLine).join("") ||
-      "<p class='mute'>No entries yet. Tap Add entry after your next payment.</p>");
+  $("#view").setAttribute("aria-busy", "false");
+  if (tab === "home") {
+    $("#view").innerHTML = `${pageHeader("Good to see you", "A clear view of your money today.")}${renderHome()}`;
+  } else if (tab === "history") {
+    const entries = tx.slice(0, 200).map(transactionLine).join("");
+    $("#view").innerHTML = `${pageHeader("Activity", "Your recent money movements.")}<section class="surface-card list-card">
+      <div class="section-heading"><div><h2>Recent activity</h2><p>Latest 200 entries</p></div></div>
+      ${entries ? `<div class="entry-list">${entries}</div>` : emptyState("Nothing here yet", "Your transactions will appear here after you add your first entry.")}</section>`;
   } else if (tab === "loans") {
-    $("#view").innerHTML = "<h2>Loans</h2>" + (openLoans().map(([person, amount]) =>
-      `<div class="row"><span>${escapeHtml(person)}<br><small>${amount > 0 ? "owes you" : "you owe"}</small></span>
-      <b class="${amount > 0 ? "in" : "out"}">${formatRs(Math.abs(amount))}</b></div>`).join("") ||
-      "<p class='mute'>No open loans. Add an entry and choose “I lent” or “I borrowed”.</p>");
-  } else $("#view").innerHTML = renderReports();
+    const loans = openLoans().map(([person, amount]) =>
+      `<article class="loan-item"><span class="loan-avatar" aria-hidden="true">${escapeHtml(person.trim().charAt(0).toUpperCase())}</span>
+        <span class="item-copy"><b>${escapeHtml(person)}</b><small>${amount > 0 ? "Owes you" : "You owe"}</small></span>
+        <b class="item-amount ${amount > 0 ? "in" : "out"}">${formatRs(Math.abs(amount))}</b></article>`).join("");
+    $("#view").innerHTML = `${pageHeader("Loans", "Keep track of what’s owed, both ways.")}<section class="surface-card list-card">
+      <div class="section-heading"><div><h2>Open balances</h2><p>Based on your loan entries</p></div></div>
+      ${loans ? `<div class="loan-list">${loans}</div>` : emptyState("All settled", "Add an “I lent” or “I borrowed” entry to track a loan.")}</section>`;
+  } else {
+    $("#view").innerHTML = `${pageHeader("Your reports", "Monthly spending and category budgets.")}${renderReports()}`;
+  }
 }
 
 function addEntry(type = "out") {
@@ -397,15 +466,22 @@ async function importBackup() {
 }
 
 function showSignIn() {
-  $("#view").innerHTML = `<h1>My Kharcha</h1><br>
-    <form id="login">
-      <input name="email" type="email" autocomplete="email" placeholder="Email" required>
-      <input name="password" type="password" autocomplete="current-password" placeholder="Password (6 or more characters)" minlength="6" required>
-      <button class="primary" type="submit" name="mode" value="login">Sign in</button>
-      <button type="submit" name="mode" value="new">Create account</button>
-      <button type="button" id="reset-password">Reset password</button>
-      <p id="message" class="out" role="alert"></p>
-    </form>`;
+  $("#view").setAttribute("aria-busy", "false");
+  $("#view").innerHTML = `<section id="login-shell">
+    <div class="surface-card auth-card">
+      <span class="brand-mark">${ICONS.wallet}</span>
+      <h1>My Kharcha</h1>
+      <p>A little more clarity, every day.</p>
+      <form id="login">
+        <label>Email address<input name="email" type="email" autocomplete="email" placeholder="you@example.com" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" placeholder="At least 6 characters" minlength="6" required></label>
+        <button class="primary" type="submit" name="mode" value="login">Sign in</button>
+        <button class="secondary" type="submit" name="mode" value="new">Create an account</button>
+        <button class="text-action" type="button" id="reset-password">Forgot password?</button>
+        <p id="message" role="alert"></p>
+      </form>
+    </div>
+  </section>`;
   $("#login").onsubmit = async (event) => {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
@@ -456,7 +532,7 @@ document.addEventListener("click", async (event) => {
       if (!Number.isFinite(limit) || limit < 0) throw new Error("Enter a non-negative limit.");
       await saveSettings({ ...state, limit });
     });
-  if (button.id === "new-account") ask("New account",
+  if (button.id === "new-account" || button.id === "new-account-card") ask("New account",
     `<input name="name" maxlength="60" placeholder="Account name" required>`,
     async (values) => {
       const name = values.name.trim();
@@ -568,6 +644,7 @@ if (!auth) {
       showSignIn();
       return;
     }
+    $("#view").setAttribute("aria-busy", "true");
     $("#view").textContent = "Loading your money…";
     try {
       const [database, repositoryModule] = await Promise.all([
