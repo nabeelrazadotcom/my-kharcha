@@ -7,6 +7,8 @@ An offline-friendly expense, account, and loan tracker PWA backed by Firebase. N
 ```text
 index.html                 App shell
 src/main.js                UI and application flows
+src/liquid-tabbar.js       React adapter for the glass navigation
+src/components/liquid-glass/  Vendored MIT Liquid Glass tab bar
 src/data-model.js          Validation and pure money calculations
 src/currency-service.js    Exchange rate fetching and offline cache
 src/google-drive-backup.js Optional user-authorized Drive backup upload
@@ -45,7 +47,7 @@ npm run preview
 
 Vercel should use the Vite preset, `npm run build`, and `dist` as the output directory. Connect the Git repository in Vercel to get automatic preview deployments for pull requests and production deployment from the selected production branch. HTTPS is required for PWA installation and service workers.
 
-The service worker cache is versioned from the production asset names and removes previous Kharcha caches after an update. Firestore local persistence synchronizes pending writes when connectivity returns; account settings and backup restoration require a connection.
+The versioned service worker precaches the compiled JavaScript and CSS, including the lazy-loaded glass tab bar, so it does not fetch UI code from a third-party host and remains available offline after installation. If the component cannot initialize, the app keeps its accessible native tab bar; the upstream component also falls back to a stationary selection when WebGL 2 is unavailable or reduced motion is enabled. Previous Kharcha caches are removed after an update. Firestore local persistence synchronizes pending writes when connectivity returns; account settings and backup restoration require a connection.
 
 ## Currency display
 
@@ -67,6 +69,7 @@ Drive backup is an explicit user action and uploads a JSON backup to the signed-
 - Monthly recurring expenses and income can be scheduled for days 1–28, paused, or removed. Kharcha creates due entries the next time the app is open online; it does not run as a background scheduler.
 - Accounts can be renamed or archived. Archiving hides an account from new entries while retaining its balance and history.
 - Analytics and error reporting are separate and disabled until a user opts in on the device. Consent is stored locally, not in the cloud.
+- The privacy lock is enabled by default at five minutes, can be set to 1/5/15 minutes or off, locks when the app is backgrounded, and asks for the Firebase password again when unlocking.
 - Optional Sentry browser error monitoring is available only when `VITE_SENTRY_DSN` is configured and the user opts in separately. Do not put secret credentials in a `VITE_` variable.
 
 ## Quality checks

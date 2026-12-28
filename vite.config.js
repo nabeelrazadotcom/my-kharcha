@@ -1,4 +1,6 @@
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -20,24 +22,34 @@ export default defineConfig({
       },
     },
   },
-  plugins: [{
-    name: "kharcha-service-worker-version",
-    async writeBundle(options, bundle) {
-      const outputDir = options.dir || resolve("dist");
-      const serviceWorkerPath = resolve(outputDir, "sw.js");
-      const source = await readFile(serviceWorkerPath, "utf8");
-      const publicAssetContents = await Promise.all(
-        ["manifest.json", "icon-192.png", "icon-512.png"]
-          .map((file) => readFile(resolve(outputDir, file))),
-      );
-      const buildAssets = Object.keys(bundle).sort().join("\n");
-      const buildVersion = createHash("sha256")
-        .update(buildAssets)
-        .update(source)
-        .update(Buffer.concat(publicAssetContents))
-        .digest("hex")
-        .slice(0, 12);
-      await writeFile(serviceWorkerPath, source.replaceAll("__BUILD_VERSION__", buildVersion));
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      name: "kharcha-service-worker-version",
+      async writeBundle(options, bundle) {
+        const outputDir = options.dir || resolve("dist");
+        const serviceWorkerPath = resolve(outputDir, "sw.js");
+        const source = await readFile(serviceWorkerPath, "utf8");
+        const publicAssetContents = await Promise.all(
+          ["manifest.json", "icon-192.png", "icon-512.png"]
+            .map((file) => readFile(resolve(outputDir, file))),
+        );
+        const buildFiles = Object.keys(bundle).sort();
+        const buildVersion = createHash("sha256")
+          .update(buildFiles.join("\n"))
+          .update(source)
+          .update(Buffer.concat(publicAssetContents))
+          .digest("hex")
+          .slice(0, 12);
+        const precache = JSON.stringify(buildFiles
+          .filter((file) => /\.(?:css|js)$/.test(file))
+          .map((file) => `./${file}`));
+        const versionedWorker = source
+          .replace("/* __BUILD_ASSETS__ */", `...${precache}`)
+          .replaceAll("__BUILD_VERSION__", buildVersion);
+        await writeFile(serviceWorkerPath, versionedWorker);
+      },
     },
-  }],
+  ],
 });

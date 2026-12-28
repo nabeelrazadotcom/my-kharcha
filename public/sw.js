@@ -1,5 +1,5 @@
 const CACHE_NAME = "kharcha-__BUILD_VERSION__";
-const CORE_ASSETS = ["./", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CORE_ASSETS = ["./", "./manifest.json", "./icon-192.png", "./icon-512.png", /* __BUILD_ASSETS__ */];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(CORE_ASSETS)));
@@ -22,12 +22,12 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== location.origin) return;
 
   if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request).catch(() => caches.match("./")));
+    event.respondWith(fetch(event.request).catch(() => caches.match("./", { ignoreVary: true })));
     return;
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) =>
+    caches.match(event.request, { ignoreVary: true }).then((cached) =>
       cached || fetch(event.request).then((response) => {
         if (response.ok) {
           const copy = response.clone();

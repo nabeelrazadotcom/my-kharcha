@@ -1,18 +1,21 @@
 import "./styles.css";
+import "./liquid-glass.css";
 import {
   onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendEmailVerification, sendPasswordResetEmail, signOut,
+  sendEmailVerification, sendPasswordResetEmail, signOut, GoogleAuthProvider, signInWithPopup,
 } from "firebase/auth";
 import { app, auth, getDatabase } from "./firebase-client.js";
 import { fetchExchangeRate } from "./currency-service.js";
 import { prepareGoogleDriveBackup, uploadBackupToGoogleDrive } from "./google-drive-backup.js";
+import { PrivacyLockController } from "./privacy-lock.js";
 import {
   CATEGORY_NAMES, ENTRY_TYPES, MAX_ACCOUNTS, calculateBalance, createDefaultSettings,
   normalizeSettings, summarizeMonth, validateEntry, validateBackup,
 } from "./data-model.js";
 
 const $ = (selector) => document.querySelector(selector);
-const COLORS = ["#ffd447", "#d9b554", "#f6e2a2", "#b89138", "#e8c86b", "#c9a64a", "#ffe39a"];
+const privacyLock = new PrivacyLockController(auth, $("#dlg"));
+const COLORS = ["#8298ad", "#8b9b91", "#9d8f7d", "#8987a1", "#9b858a", "#728f98", "#929978"];
 const ANALYTICS_CONSENT_KEY = "kharcha-analytics-consent";
 const ERROR_CONSENT_KEY = "kharcha-error-monitoring-consent";
 const ICONS = {
@@ -40,6 +43,8 @@ let fxRateDates = {};
 let analytics = null;
 let sentrySdk = null;
 let recurringRunActive = false;
+let tabBarMounted = false;
+let settingsWriteActive = false;
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 function formatMoney(amount, currency) {
@@ -99,14 +104,84 @@ const accountName = (id) => state.accounts.find((account) => account.id === id)?
 const balance = (account) => calculateBalance(account, tx);
 const analyticsEnabled = () => localStorage.getItem(ANALYTICS_CONSENT_KEY) === "true";
 
-function notify(message, kind = "info") {
+let notificationTimer;
+function notify(message, kind = "info", duration = 5000) {
   const status = $("#status");
+  clearTimeout(notificationTimer);
   status.textContent = message;
   status.dataset.kind = kind;
   status.hidden = !message;
-  if (message) window.setTimeout(() => {
+  if (message && duration > 0) notificationTimer = window.setTimeout(() => {
     if (status.textContent === message) status.hidden = true;
-  }, 5000);
+  }, duration);
+}
+
+function beginButtonBusy(button, label, compact = false) {
+  const originalHtml = button.innerHTML;
+  const originalLabel = button.getAttribute("aria-label");
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.innerHTML = `<span class="button-spinner" aria-hidden="true"></span>${compact ? "" : `<span>${escapeHtml(label)}</span>`}`;
+  if (compact) button.setAttribute("aria-label", label);
+  return () => {
+    if (!button.isConnected) return;
+    button.innerHTML = originalHtml;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    if (originalLabel === null) button.removeAttribute("aria-label");
+    else button.setAttribute("aria-label", originalLabel);
+  };
+}
+
+function beginAuthBusy(button, label) {
+  const peers = [...$("#login").querySelectorAll("button")]
+    .filter((item) => item !== button)
+    .map((item) => [item, item.disabled]);
+  peers.forEach(([item]) => { item.disabled = true; });
+  const finishButton = beginButtonBusy(button, label);
+  return () => {
+    finishButton();
+    peers.forEach(([item, wasDisabled]) => {
+      if (item.isConnected) item.disabled = wasDisabled;
+    });
+  };
+}
+
+async function runButtonAction(button, label, action, errorMessage, compact = false) {
+  if (!button || button.disabled) return;
+  const finish = beginButtonBusy(button, label, compact);
+  try {
+    await action();
+  } catch (error) {
+    notify(errorMessage || error.message || "That action could not be completed. Please try again.", "error");
+    console.error(`${label} failed`, error);
+  } finally {
+    finish();
+  }
+}
+
+function loadingState(message) {
+  return `<div class="loading-state" role="status"><span class="button-spinner" aria-hidden="true"></span><span>${escapeHtml(message)}</span></div>`;
+}
+
+function loadFailure(message) {
+  return `<div class="load-failure" role="alert"><p>${escapeHtml(message)}</p><button id="retry-load" class="secondary" type="button">Try again</button></div>`;
+}
+
+async function mountLiquidTabBar() {
+  if (tabBarMounted) return;
+  try {
+    const { mountTabBar } = await import("./liquid-tabbar.js");
+    mountTabBar($("#tab-bar-root"), tab);
+    $("#tab-bar-root").hidden = false;
+    $("#tab-bar-fallback").hidden = true;
+    tabBarMounted = true;
+  } catch (error) {
+    $("#tab-bar-root").hidden = true;
+    $("#tab-bar-fallback").hidden = false;
+    notify("Liquid glass navigation could not start; using the basic navigation.", "error");
+    console.error("Liquid glass tab bar failed to load", error);
+  }
 }
 
 function openDialog(html) {
@@ -126,15 +201,30 @@ function ask(title, fields, onSave) {
     event.preventDefault();
     const saveButton = form.querySelector('[type="submit"]');
     const errorTarget = form.querySelector(".form-error");
-    saveButton.disabled = true;
+    if (saveButton.disabled) return;
+    const cancelButtons = [...form.querySelectorAll('button:not([type="submit"])')]
+      .map((button) => [button, button.disabled]);
+    cancelButtons.forEach(([button]) => { button.disabled = true; });
+    form.dataset.saving = "true";
+    const blockCancel = (cancelEvent) => cancelEvent.preventDefault();
+    dialog.addEventListener("cancel", blockCancel);
+    const finish = beginButtonBusy(saveButton, "Saving…");
+    errorTarget.textContent = "";
     try {
       await onSave(Object.fromEntries(new FormData(form)));
       if (form.isConnected && dialog.open) dialog.close();
     } catch (error) {
-      if (form.isConnected) errorTarget.textContent = error.message || "Could not save your changes. Try again.";
+      if (form.isConnected) errorTarget.textContent = !navigator.onLine
+        ? "You're offline. Reconnect, then try saving again."
+        : error.message || "Could not save your changes. Try again.";
       console.error("Save action failed", error);
     } finally {
-      if (saveButton.isConnected) saveButton.disabled = false;
+      finish();
+      cancelButtons.forEach(([button, wasDisabled]) => {
+        if (button.isConnected) button.disabled = wasDisabled;
+      });
+      delete form.dataset.saving;
+      dialog.removeEventListener("cancel", blockCancel);
     }
   };
 }
@@ -162,12 +252,19 @@ async function saveEntry(entry) {
   if (!navigator.onLine) {
     notify("Entry saved on this device and will sync when you reconnect.", "success");
     void pendingWrite.catch((writeError) => {
-      notify(writeError.message || "The offline entry could not sync.", "error");
+      notify("Entry could not sync. Check your connection or account access.", "error");
       console.error("Offline entry sync failed", writeError);
     });
     return;
   }
-  await pendingWrite;
+  try {
+    await pendingWrite;
+  } catch (writeError) {
+    console.error("Entry save failed", writeError);
+    throw new Error(!navigator.onLine
+      ? "Connection lost. Your entry could not sync yet; try saving again when you're back online."
+      : "Could not save this entry. Check your connection or account access and try again.", { cause: writeError });
+  }
   notify("Entry saved.", "success");
 }
 
@@ -176,29 +273,55 @@ async function removeEntry(id) {
   if (!navigator.onLine) {
     notify("Deletion queued and will sync when you reconnect.", "success");
     void pendingWrite.catch((writeError) => {
-      notify(writeError.message || "The deletion could not sync.", "error");
+      notify("Deletion could not sync. Check your connection or account access.", "error");
       console.error("Offline delete sync failed", writeError);
     });
     return;
   }
-  await pendingWrite;
+  try {
+    await pendingWrite;
+  } catch (writeError) {
+    console.error("Entry deletion failed", writeError);
+    throw new Error(!navigator.onLine
+      ? "Connection lost. The deletion could not sync yet; try again when you're back online."
+      : "Could not delete this entry. Check your connection or account access and try again.", { cause: writeError });
+  }
   notify("Entry deleted.", "success");
 }
 
 async function saveSettings(nextState = state) {
-  await repository.updateSettings(db, activeUser.uid, (current) => ({
-    ...current,
-    accounts: nextState.accounts,
-    limit: nextState.limit,
-    budgets: nextState.budgets,
-    displayCurrency: nextState.displayCurrency,
-    limitCurrency: nextState.limitCurrency,
-    budgetsCurrency: nextState.budgetsCurrency,
-    recurring: nextState.recurring,
-  }));
-  state = normalizeSettings(nextState);
-  notify("Settings saved.", "success");
+  if (settingsWriteActive) throw new Error("Another settings change is still saving. Please wait a moment.");
+  settingsWriteActive = true;
+  const previousState = state;
+  const optimisticState = normalizeSettings(nextState);
+  state = optimisticState;
+  notify("Saving settings…", "loading", 0);
   render();
+  try {
+    await repository.updateSettings(db, activeUser.uid, (current) => ({
+      ...current,
+      accounts: nextState.accounts,
+      limit: nextState.limit,
+      budgets: nextState.budgets,
+      displayCurrency: nextState.displayCurrency,
+      limitCurrency: nextState.limitCurrency,
+      budgetsCurrency: nextState.budgetsCurrency,
+      recurring: nextState.recurring,
+    }));
+    notify("Settings saved.", "success");
+  } catch (error) {
+    if (state === optimisticState) {
+      state = previousState;
+    }
+    console.error("Settings save failed", error);
+    notify("");
+    throw new Error(!navigator.onLine
+      ? "You're offline. Reconnect, then try saving again."
+      : "Could not save these settings. Check your connection or account access and try again.", { cause: error });
+  } finally {
+    settingsWriteActive = false;
+    render();
+  }
   void refreshFxRates();
 }
 
@@ -249,6 +372,30 @@ function pageHeader(title, subtitle) {
       <span><span class="brand-name">Kharcha</span><span class="brand-caption">Your money, in balance</span></span></div>
     <span class="privacy-chip"><span aria-hidden="true"></span> Private to you</span>
   </header><h1 class="page-heading">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p>`;
+}
+
+let addMenuCloseTimer;
+function setAddMenuOpen(open) {
+  const control = $("#add-control");
+  const button = $("#add");
+  const menu = $("#add-menu");
+  if (!control || !button || !menu) return;
+  clearTimeout(addMenuCloseTimer);
+  button.setAttribute("aria-expanded", String(open));
+  menu.setAttribute("aria-hidden", String(!open));
+  menu.inert = !open;
+  menu.querySelectorAll("button").forEach((item) => { item.tabIndex = open ? 0 : -1; });
+  if (open) {
+    menu.hidden = false;
+    control.classList.remove("is-open");
+    requestAnimationFrame(() => {
+      if (button.getAttribute("aria-expanded") === "true") control.classList.add("is-open");
+    });
+  } else {
+    control.classList.remove("is-open");
+    addMenuCloseTimer = window.setTimeout(() => { menu.hidden = true; },
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 210);
+  }
 }
 
 function emptyState(title, message, icon = ICONS.empty) {
@@ -306,8 +453,8 @@ function renderHome() {
   const activeAccounts = state.accounts.filter((account) => !account.archived);
   const archivedAccounts = state.accounts.filter((account) => account.archived);
   const accountCards = activeAccounts.map((account, index) =>
-    `<button class="account-card" type="button" data-account="${escapeHtml(account.id)}" aria-label="Manage ${escapeHtml(account.name)}, ${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}">
-      <span class="account-name"><i class="account-dot" style="--account-color:${COLORS[index % COLORS.length]}"></i>
+    `<button class="account-card" type="button" data-account="${escapeHtml(account.id)}" style="--account-color:${COLORS[index % COLORS.length]}" aria-label="Manage ${escapeHtml(account.name)}, ${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}">
+      <span class="account-name"><i class="account-dot"></i>
         <span>${escapeHtml(account.name)}</span></span>
       <b class="account-balance">${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}</b></button>`).join("");
   const overviewCategories = categories.slice(0, 4).map(([category, amount]) => {
@@ -323,7 +470,7 @@ function renderHome() {
         <span class="eyebrow">TOTAL BALANCE · ${escapeHtml(state.displayCurrency)}</span>
         <p class="hero-total">${total === null ? "Rates unavailable" : formatMoney(total, state.displayCurrency)}</p>
         ${latestRateDate ? `<small>Reference rates as of ${escapeHtml(latestRateDate)}${usingCachedRates ? " · using saved rates while offline" : ""}</small>` : ""}
-        <button id="refresh-rates" class="text-action" type="button">Refresh exchange rates</button>
+        <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="Refresh exchange rates"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg></button>
         <div class="hero-divider"></div>
         <div class="hero-meta"><div class="hero-stat"><span>Spent this month</span><b>${formatMoney(spent, state.displayCurrency)}</b></div>
           ${hasLimit ? `<div class="hero-stat"><span>${convertedLimit === null ? "Monthly limit" : remaining >= 0 ? "Still available" : "Over monthly limit"}</span><b>${convertedLimit === null ? "Rate unavailable" : formatMoney(Math.abs(remaining), state.displayCurrency)}</b></div>` : `<div class="hero-stat"><span>Monthly limit</span><b>Not set</b></div>`}
@@ -332,7 +479,7 @@ function renderHome() {
         ${monthEstimate ? `<p class="month-estimate">At this pace, you may spend about ${formatMoney(monthEstimate, state.displayCurrency)} this month.</p>` : ""}
         ${limit ? `<div class="limit-panel"><div class="bar" role="progressbar" aria-label="Monthly spending limit"
           aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${spent}">
-          <i style="width:${Math.min(progress, 1) * 100}%;background:${progress >= 1 ? "var(--bad)" : "var(--gold)"}"></i></div>
+          <i style="width:${Math.min(progress, 1) * 100}%;background:${progress >= 1 ? "var(--bad)" : "var(--accent)"}"></i></div>
           <p>${progress >= 1 ? `Over your limit by ${formatMoney(spent - limit, state.displayCurrency)}` :
           `${progress >= .8 ? "Getting close. " : ""}${formatMoney(remaining, state.displayCurrency)} left · about ${formatMoney(Math.floor(remaining / daysLeft), state.displayCurrency)} per day`}</p>
         </div>` : ""}
@@ -369,6 +516,8 @@ function renderHome() {
         <summary>Data, privacy & account</summary>
         <div class="disclosure-content">
           <button id="display-currency" class="secondary" type="button">Display currency: ${escapeHtml(state.displayCurrency)}</button>
+          <button id="privacy-lock-settings" class="secondary" type="button">Privacy lock: ${privacyLock.getIdleMinutes() ? `after ${privacyLock.getIdleMinutes()} minutes idle` : "off"}</button>
+          <small>Locks when Kharcha is in the background or after inactivity. Unlock with your account sign-in method.</small>
           <div class="grid"><button id="export" class="secondary" type="button">Export backup</button>
             <button id="import" class="secondary" type="button">Restore backup</button></div>
           <button id="drive-backup" class="secondary" type="button">${import.meta.env.VITE_GOOGLE_CLIENT_ID ? "Back up to Google Drive" : "Google Drive backup · setup needed"}</button>
@@ -417,7 +566,7 @@ function renderReports() {
       ${missingExpenseRates ? "<small class='warning'>Some spending is omitted because its currency rate is unavailable.</small>" : ""}
     </div>
     <button id="download-monthly-report" class="secondary" type="button">Download monthly report (CSV)</button>
-    <button id="refresh-rates" class="text-action" type="button">Refresh exchange rates</button>
+    <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="Refresh exchange rates"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg></button>
     <h2 class="section-title">By category</h2>
     ${noExpenses ? emptyState("No spending yet", "Add expenses to see your monthly category breakdown.") : ""}
     ${reportCategories.map(([category, amount]) => {
@@ -433,12 +582,13 @@ function renderReports() {
 }
 
 function render() {
+  document.dispatchEvent(new CustomEvent("kharcha:set-tab", { detail: tab }));
   document.querySelectorAll("[data-tab]").forEach((button) =>
     button.setAttribute("aria-current", String(button.dataset.tab === tab)));
-  $("#view").setAttribute("aria-busy", "false");
+  $("#view").setAttribute("aria-busy", String(settingsWriteActive));
   $("#add").disabled = state.accounts.every((account) => account.archived);
   if (tab === "home") {
-    $("#view").innerHTML = `${pageHeader("Good to see you", "A clear view of your money today.")}${renderHome()}`;
+    $("#view-content").innerHTML = `${pageHeader("Overview", "Your money at a glance.")}${renderHome()}`;
   } else if (tab === "history") {
     const normalizedQuery = historyQuery.trim().toLocaleLowerCase();
     const filtered = tx.filter((entry) => {
@@ -449,7 +599,7 @@ function render() {
         .some((value) => String(value || "").toLocaleLowerCase().includes(normalizedQuery));
     });
     const entries = filtered.slice(0, 200).map(transactionLine).join("");
-    $("#view").innerHTML = `${pageHeader("Activity", "Your recent money movements.")}<section class="surface-card list-card">
+    $("#view-content").innerHTML = `${pageHeader("Activity", "Your recent money movements.")}<section class="surface-card list-card">
       <div class="section-heading"><div><h2>All activity</h2><p>${filtered.length} matching entries${filtered.length > 200 ? " · showing latest 200" : ""}</p></div></div>
       <div class="history-filters"><input id="history-search" type="search" placeholder="Search notes, people, accounts" value="${escapeHtml(historyQuery)}" aria-label="Search transactions">
         <select id="history-type" aria-label="Filter by transaction type">${options([["all", "All types"], ...Object.entries(ENTRY_TYPES).map(([key, value]) => [key, value[0]])], historyType)}</select>
@@ -461,13 +611,20 @@ function render() {
       `<article class="loan-item"><span class="loan-avatar" aria-hidden="true">${escapeHtml(person.trim().charAt(0).toUpperCase())}</span>
         <span class="item-copy"><b>${escapeHtml(person)}</b><small>${amount > 0 ? "Owes you" : "You owe"}</small></span>
         <b class="item-amount ${amount > 0 ? "in" : "out"}">${escapeHtml(showAmount(Math.abs(amount), currency))}</b></article>`).join("");
-    $("#view").innerHTML = `${pageHeader("Loans", "Keep track of what’s owed, both ways.")}<section class="surface-card list-card">
+    $("#view-content").innerHTML = `${pageHeader("Loans", "Keep track of what’s owed, both ways.")}<section class="surface-card list-card">
       <div class="section-heading"><div><h2>Open balances</h2><p>Based on your loan entries</p></div></div>
       ${loans ? `<div class="loan-list">${loans}</div>` : emptyState("All settled", "Add an “I lent” or “I borrowed” entry to track a loan.")}</section>`;
   } else {
-    $("#view").innerHTML = `${pageHeader("Your reports", "Monthly spending and category budgets.")}${renderReports()}`;
+    $("#view-content").innerHTML = `${pageHeader("Your reports", "Monthly spending and category budgets.")}${renderReports()}`;
   }
+  if (settingsWriteActive) $("#view-content").querySelectorAll("button").forEach((button) => { button.disabled = true; });
 }
+
+document.addEventListener("kharcha:tab", (event) => {
+  if (!["home", "history", "loans", "reports"].includes(event.detail)) return;
+  tab = event.detail;
+  render();
+});
 
 function addEntry(type = "out", existing = null) {
   const accounts = state.accounts.filter((account) => !account.archived
@@ -535,6 +692,7 @@ function addEntry(type = "out", existing = null) {
       if (sourceCurrency !== targetCurrency) {
         if (existing && existing.acc === from.id && existing.to === to.id && existing.amt === amount) received = existing.toAmt ?? amount;
         else {
+          $("#preview").innerHTML = `<span class="inline-loading"><span class="button-spinner" aria-hidden="true"></span> Checking the transfer rate…</span>`;
           try {
             const rate = await fetchExchangeRate(sourceCurrency, targetCurrency);
             received = amount * rate.rate;
@@ -652,7 +810,7 @@ async function backUpToGoogleDrive() {
   }
 }
 
-async function importBackup() {
+async function importBackup(button) {
   if (!navigator.onLine) {
     notify("Connect to the internet before restoring a backup.", "error");
     return;
@@ -660,30 +818,41 @@ async function importBackup() {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.accept = "application/json,.json";
+  notify("Choose the backup file you want to restore.");
   picker.onchange = async () => {
     const file = picker.files?.[0];
-    if (!file) return;
-    try {
-      if (file.size > 2_000_000) throw new Error("Backup files must be smaller than 2 MB.");
-      const backup = JSON.parse(await file.text());
-      const validationError = validateBackup(backup);
-      if (validationError) throw new Error(validationError);
-      const currentEntryCount = documents.filter((item) => item.id !== "settings").length;
-      if (!window.confirm(`Restore ${backup.entries.length} entries and replace ${currentEntryCount} current entries and all account and budget settings? A copy of your current data will download first.`)) return;
-      exportBackup();
-      await repository.restoreBackup(db, activeUser.uid, backup, documents);
-      notify("Backup restored.", "success");
-    } catch (error) {
-      notify(error.message || "Could not restore that backup.", "error");
-      console.error("Backup restore failed", error);
+    if (!file) {
+      notify("No backup selected. Nothing was changed.");
+      return;
     }
+    await runButtonAction(button, "Restoring backup…", async () => {
+      try {
+        notify("Checking your backup…");
+        if (file.size > 2_000_000) throw new Error("Backup files must be smaller than 2 MB.");
+        const backup = JSON.parse(await file.text());
+        const validationError = validateBackup(backup);
+        if (validationError) throw new Error(validationError);
+        const currentEntryCount = documents.filter((item) => item.id !== "settings").length;
+        if (!window.confirm(`Restore ${backup.entries.length} entries and replace ${currentEntryCount} current entries and all account and budget settings? A copy of your current data will download first.`)) {
+          notify("Restore cancelled. Your data is unchanged.");
+          return;
+        }
+        exportBackup();
+        notify("Restoring your backup…");
+        await repository.restoreBackup(db, activeUser.uid, backup, documents);
+        notify("Backup restored.", "success");
+      } catch (error) {
+        notify(error.message || "Could not restore that backup.", "error");
+        console.error("Backup restore failed", error);
+      }
+    });
   };
   picker.click();
 }
 
 function showSignIn() {
   $("#view").setAttribute("aria-busy", "false");
-  $("#view").innerHTML = `<section id="login-shell">
+  $("#view-content").innerHTML = `<section id="login-shell">
     <div class="surface-card auth-card">
       <span class="brand-mark">${ICONS.wallet}</span>
       <h1>My Kharcha</h1>
@@ -693,8 +862,9 @@ function showSignIn() {
         <label>Password<input name="password" type="password" autocomplete="current-password" placeholder="At least 6 characters" minlength="6" required></label>
         <button class="primary" type="submit" name="mode" value="login">Sign in</button>
         <button class="secondary" type="submit" name="mode" value="new">Create an account</button>
+        <button class="secondary" type="button" id="google-signin">Continue with Google</button>
         <button class="text-action" type="button" id="reset-password">Forgot password?</button>
-        <p id="message" role="alert"></p>
+        <p id="message" role="status" aria-live="polite"></p>
       </form>
     </div>
   </section>`;
@@ -703,9 +873,11 @@ function showSignIn() {
     const formData = new FormData(event.currentTarget);
     const email = String(formData.get("email"));
     const password = String(formData.get("password"));
-    const submitter = event.submitter;
+    const submitter = event.submitter || event.currentTarget.querySelector('[type="submit"]');
     const message = $("#message");
-    submitter.disabled = true;
+    if (submitter.disabled) return;
+    const finish = beginAuthBusy(submitter, submitter.value === "new" ? "Creating account…" : "Signing in…");
+    message.textContent = submitter.value === "new" ? "Creating your account…" : "Signing in…";
     try {
       if (submitter.value === "new") {
         const credential = await createUserWithEmailAndPassword(auth, email, password);
@@ -718,12 +890,15 @@ function showSignIn() {
       message.textContent = `Could not ${submitter.value === "new" ? "create your account" : "sign in"} (${error.code}). Check your details and connection.`;
       console.error("Authentication failed", error);
     } finally {
-      submitter.disabled = false;
+      finish();
     }
   };
 }
 
 document.addEventListener("click", async (event) => {
+  if ($("#add")?.getAttribute("aria-expanded") === "true" && !event.target.closest("#add-control")) {
+    setAddMenuOpen(false);
+  }
   const button = event.target.closest("button");
   if (event.target.closest("[data-close-dialog]")) $("#dlg").close();
   if (!button) return;
@@ -731,7 +906,11 @@ document.addEventListener("click", async (event) => {
     tab = button.dataset.tab;
     if (!$("#add").disabled) render();
   }
-  if (button.id === "add") addEntry();
+  if (button.id === "add") setAddMenuOpen(button.getAttribute("aria-expanded") !== "true");
+  if (button.dataset.entryType) {
+    setAddMenuOpen(false);
+    addEntry(button.dataset.entryType);
+  }
   if (button.id === "new-recurring") {
     const accounts = state.accounts.filter((account) => !account.archived);
     if (accounts.length) ask("Monthly recurring item", `<label><small>Type</small><select name="type">${options([["out", "Expense"], ["in", "Income"]], "out")}</select></label>
@@ -752,6 +931,7 @@ document.addEventListener("click", async (event) => {
       await saveSettings({ ...state, recurring: [...state.recurring, rule] });
     });
   }
+  if (button.id === "retry-load") window.location.reload();
   if (button.id === "apply-history-filters") {
     historyQuery = $("#history-search").value;
     historyType = $("#history-type").value;
@@ -759,12 +939,10 @@ document.addEventListener("click", async (event) => {
     render();
   }
   if (button.id === "logout") {
-    try {
-      await signOut(auth);
-    } catch (error) {
-      notify("Could not sign out. Check your connection and try again.", "error");
-      console.error("Sign out failed", error);
-    }
+    await runButtonAction(button, "Signing out…", async () => {
+      try { await signOut(auth); }
+      catch { throw new Error("Could not sign out. Check your connection and try again."); }
+    });
   }
   if (button.id === "transfer") addEntry("move");
   if (button.id === "display-currency") ask("Display currency",
@@ -774,6 +952,12 @@ document.addEventListener("click", async (event) => {
       const currency = values.currency.trim().toUpperCase();
       if (!/^[A-Z0-9]{3,5}$/.test(currency)) throw new Error("Enter a three to five character currency code.");
       await saveSettings({ ...state, displayCurrency: currency });
+    });
+  if (button.id === "privacy-lock-settings") ask("Privacy lock", `<label><small>Lock after inactivity</small><select name="minutes">${options([["0", "Off"], ["1", "1 minute"], ["5", "5 minutes"], ["15", "15 minutes"]], String(privacyLock.getIdleMinutes()))}</select></label>
+    <small>Kharcha also locks when you switch away from the app. Unlocking asks Firebase to verify your account again.</small>`, async (values) => {
+      privacyLock.setIdleMinutes(values.minutes);
+      render();
+      notify(Number(values.minutes) ? "Privacy lock updated." : "Privacy lock turned off.", "success");
     });
   if (button.id === "limit") ask("Monthly spending limit",
     `<small>Amount in ${escapeHtml(state.displayCurrency)}. 0 turns it off.</small><input name="limit" type="number" min="0" max="1000000000000" step="0.01" value="${convertAmount(state.limit, state.limitCurrency || "PKR") ?? 0}" placeholder="0 to turn off" required>`,
@@ -825,22 +1009,22 @@ document.addEventListener("click", async (event) => {
     const entry = tx.find((item) => item.id === button.dataset.edit);
     if (entry) addEntry(entry.type, entry);
   }
-  if (button.dataset.recurring) {
+    if (button.dataset.recurring) {
     const recurring = state.recurring.map((rule) => rule.id === button.dataset.recurring
       ? { ...rule, active: rule.active === false } : rule);
-    await saveSettings({ ...state, recurring });
+    await runButtonAction(button, "Updating schedule…", () => saveSettings({ ...state, recurring }));
   }
   if (button.dataset.recurringDelete) {
-    await saveSettings({ ...state, recurring: state.recurring.filter((rule) => rule.id !== button.dataset.recurringDelete) });
+    await runButtonAction(button, "Removing schedule…", () => saveSettings({
+      ...state, recurring: state.recurring.filter((rule) => rule.id !== button.dataset.recurringDelete),
+    }));
   }
   if (button.dataset.delete) {
     if (button.dataset.confirmed) {
-      try {
-        await removeEntry(button.dataset.delete);
-      } catch (error) {
-        notify("Could not delete the entry. Check your connection and try again.", "error");
-        console.error("Entry deletion failed", error);
-      }
+      await runButtonAction(button, "Deleting…", async () => {
+        try { await removeEntry(button.dataset.delete); }
+        catch { throw new Error("Could not delete the entry. Check your connection and try again."); }
+      });
     } else {
       button.dataset.confirmed = "true";
       button.textContent = "Tap again";
@@ -858,11 +1042,7 @@ document.addEventListener("click", async (event) => {
         const budgets = { ...state.budgets };
         if (amount === 0) delete budgets[category];
         else budgets[category] = amount;
-        await repository.saveCategoryBudget(db, activeUser.uid, category, amount, state.displayCurrency);
-        state.budgets = budgets;
-      state.budgetsCurrency = state.displayCurrency;
-        notify("Category budget saved.", "success");
-        render();
+        await saveSettings({ ...state, budgets, budgetsCurrency: state.displayCurrency });
       });
   }
   if (button.id === "previous-month" || button.id === "next-month") {
@@ -873,18 +1053,26 @@ document.addEventListener("click", async (event) => {
     render();
   }
   if (button.id === "export") exportBackup();
-  if (button.id === "drive-backup") await backUpToGoogleDrive();
+  if (button.id === "drive-backup") {
+    await runButtonAction(button, "Backing up…", backUpToGoogleDrive);
+  }
   if (button.id === "download-monthly-report") exportMonthlyReport();
   if (button.id === "refresh-rates") {
-    await refreshFxRates();
-    notify(Object.values(fxRateDates).some((rate) => rate.stale)
-      ? "Showing saved exchange rates; reconnect to refresh them."
-      : "Exchange rates refreshed.", "success");
+    await runButtonAction(button, "Refreshing exchange rates…", async () => {
+      notify("Refreshing exchange rates…");
+      await refreshFxRates();
+      notify(Object.values(fxRateDates).some((rate) => rate.stale)
+        ? "Showing saved rates. Reconnect to refresh them."
+        : "Exchange rates refreshed.", "success");
+    }, "Could not refresh exchange rates. Try again when you’re online.", true);
   }
-  if (button.id === "import") await importBackup();
-  if (button.id === "analytics-toggle") await setAnalyticsConsent(!analyticsEnabled());
+  if (button.id === "import") await importBackup(button);
+  if (button.id === "analytics-toggle") {
+    await runButtonAction(button, "Updating analytics…", () => setAnalyticsConsent(!analyticsEnabled()));
+  }
   if (button.id === "error-monitoring-toggle") {
-    await setErrorMonitoringConsent(localStorage.getItem(ERROR_CONSENT_KEY) !== "true");
+    await runButtonAction(button, "Updating error reporting…", () =>
+      setErrorMonitoringConsent(localStorage.getItem(ERROR_CONSENT_KEY) !== "true"));
   }
   if (button.id === "reset-password") {
     const email = $("#login [name=email]").value.trim();
@@ -892,32 +1080,66 @@ document.addEventListener("click", async (event) => {
       $("#message").textContent = "Enter your email address first.";
       return;
     }
+    const message = $("#message");
+    const finish = beginAuthBusy(button, "Sending reset instructions…");
+    message.textContent = "Sending password reset instructions…";
     try {
       await sendPasswordResetEmail(auth, email);
-      $("#message").textContent = "If an account exists for this address, a password reset email has been sent.";
+      message.textContent = "If an account exists for this address, a password reset email has been sent.";
+    } catch {
+      message.textContent = "Could not send a password reset email. Check the email and try again.";
+    } finally {
+      finish();
+    }
+  }
+  if (button.id === "google-signin") {
+    const message = $("#message");
+    const finish = beginAuthBusy(button, "Opening Google sign-in…");
+    message.textContent = "Opening Google sign-in…";
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
     } catch (error) {
-      $("#message").textContent = "Could not send a password reset email. Check the email and try again.";
-      console.error("Password reset failed", error);
+      if (error.code === "auth/popup-closed-by-user") {
+        message.textContent = "Google sign-in was closed before it finished. Try again.";
+      } else if (error.code === "auth/popup-blocked") {
+        message.textContent = "Your browser blocked the Google sign-in popup. Allow popups for this site and try again.";
+      } else if (error.code === "auth/cancelled-popup-request") {
+        message.textContent = "Another Google sign-in is already in progress. Try again.";
+      } else {
+        message.textContent = "Could not sign in with Google. Check your connection and try again.";
+      }
+      console.error("Google sign-in failed", error);
+    } finally {
+      finish();
     }
   }
   if (button.id === "verify-email" && activeUser) {
-    try {
-      await sendEmailVerification(activeUser);
-      notify("Verification email sent.", "success");
-    } catch (error) {
-      notify("Could not send verification email. Try again later.", "error");
-      console.error("Verification email failed", error);
-    }
+    await runButtonAction(button, "Sending verification…", async () => {
+      try {
+        await sendEmailVerification(activeUser);
+        notify("Verification email sent.", "success");
+      } catch {
+        throw new Error("Could not send verification email. Try again later.");
+      }
+    });
   }
 });
 
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || $("#add")?.getAttribute("aria-expanded") !== "true") return;
+  setAddMenuOpen(false);
+  $("#add").focus();
+});
+
 if (!auth) {
-  $("#view").textContent = "Firebase is not configured. Update src/firebase-config.js, then reload.";
+  $("#view-content").textContent = "Firebase is not configured. Update src/firebase-config.js, then reload.";
 } else {
   onAuthStateChanged(auth, async (user) => {
     unsubscribe?.();
     unsubscribe = null;
     activeUser = user;
+    settingsWriteActive = false;
+    privacyLock.setUser(user);
     db = null;
     repository = null;
     state = createDefaultSettings();
@@ -926,19 +1148,21 @@ if (!auth) {
     fxRates = {};
     fxRateDates = {};
     tab = "home";
+    document.dispatchEvent(new CustomEvent("kharcha:set-tab", { detail: tab }));
     reportMonth = today().slice(0, 7);
     $("#add").disabled = true;
-    if ($("#dlg").open) $("#dlg").close();
+    if ($("#dlg").open && !privacyLock.locked) $("#dlg").close();
     $(".bottom-dock").hidden = !user;
     if (!user) {
       showSignIn();
       return;
     }
+    void mountLiquidTabBar();
     if (import.meta.env.VITE_GOOGLE_CLIENT_ID) {
       void prepareGoogleDriveBackup().catch((error) => console.error("Google Drive setup did not load", error));
     }
     $("#view").setAttribute("aria-busy", "true");
-    $("#view").textContent = "Loading your money…";
+    $("#view-content").innerHTML = loadingState("Loading your accounts and activity…");
     try {
       const [database, repositoryModule] = await Promise.all([
         getDatabase(),
@@ -948,11 +1172,13 @@ if (!auth) {
       db = database;
       repository = repositoryModule;
       unsubscribe = repository.subscribeToUserData(db, user.uid, loadDocuments, (error) => {
-        $("#view").textContent = "Could not load your data. Check your connection and Firebase rules.";
+        $("#view").setAttribute("aria-busy", "false");
+        $("#view-content").innerHTML = loadFailure("Could not load your money. Check your connection or account access, then try again.");
         console.error("Firestore snapshot failed", error);
       });
     } catch (error) {
-      $("#view").textContent = "Could not initialize your data store. Reload the app or check your connection.";
+      $("#view").setAttribute("aria-busy", "false");
+      $("#view-content").innerHTML = loadFailure("Could not connect to your data. Check your connection, then try again.");
       console.error("Firestore initialization failed", error);
     }
   });

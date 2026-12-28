@@ -8,12 +8,14 @@ A privacy-conscious expense tracker with user-scoped Firebase accounts. Keep the
 Owner’s requirements: super easy to use, everything clear, lightweight, easy to update, professional.
 
 - English UI, PKR shown as `Rs`, mobile first (360px wide).
+- Blue graphite and silver UI follows the system light/dark preference; blur stays on the balance card, tab bar, and sheets. The Add button opens an accessible Spent/Transfer/Received fan menu.
+- Show clear busy and completion feedback for delayed actions, keep saves optimistic where snapshots update the UI, and explain when offline changes are only queued or cannot be saved.
 - New users start with no accounts and create their own. Preserve existing users' accounts when normalizing settings.
 - Features: spending with categories, money received, transfers, lending and borrowing, monthly limit, history, balances, per-account currencies, and a selected display currency.
 
 ## 2. Stack
 - Plain HTML, CSS and JavaScript (ES modules), built with Vite.
-- Firebase SDK packages: Email/Password Auth and Cloud Firestore.
+- Firebase SDK packages: Email/Password and Google popup Auth, plus Cloud Firestore.
 - PWA: `manifest.json` and `sw.js`.
 - Code on GitHub, deployed by Vercel on push.
 
@@ -82,7 +84,9 @@ Recurring rules are monthly `out` or `in` templates with an account ID, amount, 
 - Currency conversion uses the latest Frankfurter reference rates and caches them on the device. Account currencies are locked after funds or entries exist; cross-currency transfers snapshot the destination amount.
 - Drive backup is a manual upload and needs `VITE_GOOGLE_CLIENT_ID`; it requests only `drive.file` scope. Automatic sync and Drive restore are not implemented.
 - Recurring entries are monthly expense/income only. Generation happens when the app is opened online, so it is not a background scheduler. Paused rules advance past due months when the app is online.
-- Predictive insights use a simple local spending pace estimate; richer predictive insights and an app privacy lock are not implemented.
+- Predictive insights use a simple local spending pace estimate; richer predictive insights are not implemented.
+  - The privacy lock defaults to five minutes and supports 1/5/15 minutes or off. It locks after the selected idle interval; hiding, closing, or reloading the app does not force a lock, and a reload starts a fresh idle interval while Firebase keeps the signed-in session. Unlock reauthenticates the current Firebase email/password or Google user with that provider. It is a casual-access screen lock, not protection from someone with browser developer tools or access to the signed-in device profile.
+- Sign-in supports email/password and Google popup authentication. Google popup sign-in requires the provider enabled in Firebase Authentication and the deployed domain authorized there.
 
 ## 8. Test before every push
 Browser tests at handover used a stand-in for Firebase, so check these on the real app:
