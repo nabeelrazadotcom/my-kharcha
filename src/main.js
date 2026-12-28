@@ -367,11 +367,11 @@ function openLoans() {
 }
 
 function pageHeader(title, subtitle) {
-  return `<header class="app-topbar">
-    <div class="brand"><span class="brand-mark">${ICONS.wallet}</span>
-      <span><span class="brand-name">Kharcha</span><span class="brand-caption">Your money, in balance</span></span></div>
-    <span class="privacy-chip"><span aria-hidden="true"></span> Private to you</span>
-  </header><h1 class="page-heading">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p>`;
+  const isHome = title === "Overview";
+  return `<header class="app-topbar${isHome ? " app-topbar--home" : ""}">
+    <div class="brand"><span class="brand-mark">${ICONS.wallet}</span><span><span class="brand-name">Kharcha</span>${isHome ? "" : `<span class="brand-caption">Your money, in balance</span>`}</span></div>
+    <button id="privacy-lock-settings" class="icon-button privacy-lock-button" type="button" aria-label="Privacy lock settings" title="Privacy lock settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v3"/></svg></button>
+  </header>${isHome ? "" : `<h1 class="page-heading">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p>`}`;
 }
 
 let addMenuCloseTimer;
@@ -452,11 +452,18 @@ function renderHome() {
   const remaining = limit - spent;
   const activeAccounts = state.accounts.filter((account) => !account.archived);
   const archivedAccounts = state.accounts.filter((account) => account.archived);
+  const formattedTotal = total === null ? "Rates unavailable" : formatMoney(total, state.displayCurrency);
+  const heroTotal = state.displayCurrency === "PKR" && formattedTotal.startsWith("Rs ")
+    ? `<span class="hero-currency">Rs</span><span>${escapeHtml(formattedTotal.slice(3))}</span>`
+    : escapeHtml(formattedTotal);
+  const rateTitle = latestRateDate
+    ? `Refresh exchange rates. Reference rates as of ${latestRateDate}${usingCachedRates ? ", using saved rates while offline" : ""}`
+    : "Refresh exchange rates";
   const accountCards = activeAccounts.map((account, index) =>
     `<button class="account-card" type="button" data-account="${escapeHtml(account.id)}" style="--account-color:${COLORS[index % COLORS.length]}" aria-label="Manage ${escapeHtml(account.name)}, ${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}">
       <span class="account-name"><i class="account-dot"></i>
         <span>${escapeHtml(account.name)}</span></span>
-      <b class="account-balance">${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}</b></button>`).join("");
+      <span class="account-balance-row"><b class="account-balance">${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}</b><span class="account-edit-mark" aria-hidden="true">›</span></span></button>`).join("");
   const overviewCategories = categories.slice(0, 4).map(([category, amount]) => {
     const nativeBudget = Number(state.budgets[category]) || 0;
     const budget = convertAmount(nativeBudget, state.budgetsCurrency || "PKR");
@@ -468,12 +475,11 @@ function renderHome() {
     <section class="dashboard-section hero-section">
       <div class="surface-card hero-card">
         <span class="eyebrow">TOTAL BALANCE · ${escapeHtml(state.displayCurrency)}</span>
-        <p class="hero-total">${total === null ? "Rates unavailable" : formatMoney(total, state.displayCurrency)}</p>
-        ${latestRateDate ? `<small>Reference rates as of ${escapeHtml(latestRateDate)}${usingCachedRates ? " · using saved rates while offline" : ""}</small>` : ""}
-        <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="Refresh exchange rates"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg></button>
+        <p class="hero-total">${heroTotal}</p>
+        <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="${escapeHtml(rateTitle)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg></button>
         <div class="hero-divider"></div>
         <div class="hero-meta"><div class="hero-stat"><span>Spent this month</span><b>${formatMoney(spent, state.displayCurrency)}</b></div>
-          ${hasLimit ? `<div class="hero-stat"><span>${convertedLimit === null ? "Monthly limit" : remaining >= 0 ? "Still available" : "Over monthly limit"}</span><b>${convertedLimit === null ? "Rate unavailable" : formatMoney(Math.abs(remaining), state.displayCurrency)}</b></div>` : `<div class="hero-stat"><span>Monthly limit</span><b>Not set</b></div>`}
+          ${hasLimit ? `<div class="hero-stat"><span>${convertedLimit === null ? "Monthly limit" : remaining >= 0 ? "Still available" : "Over monthly limit"}</span><b>${convertedLimit === null ? "Rate unavailable" : formatMoney(Math.abs(remaining), state.displayCurrency)}</b></div>` : `<div class="hero-stat"><span>Monthly limit</span><button id="hero-limit" class="set-limit-pill" type="button">+ Set limit</button></div>`}
         </div>
         ${missingExpenseRates ? `<p class="month-estimate">Some spending is omitted because its currency rate is unavailable.</p>` : ""}
         ${monthEstimate ? `<p class="month-estimate">At this pace, you may spend about ${formatMoney(monthEstimate, state.displayCurrency)} this month.</p>` : ""}
@@ -486,7 +492,7 @@ function renderHome() {
       </div>
     </section>
     <section class="dashboard-section">
-      <div class="section-heading"><div><h2>Your accounts</h2><p>Tap an account to update its balance</p></div>
+      <div class="section-heading"><div><h2>Your accounts</h2></div>
         <button id="new-account" class="icon-button" type="button" aria-label="Add account">${ICONS.plus}</button></div>
       ${activeAccounts.length ? `<div class="account-grid">${accountCards}<button id="new-account-card" class="account-add" type="button">${ICONS.plus}<span>Add account</span></button></div>` :
     `<div class="surface-card overview-card">${emptyState("Start with an account", "Add a cash wallet, bank account, or anything else you use. You choose the name and starting balance.")}<button id="first-account" class="primary" type="button">Create your first account</button></div>`}
@@ -634,15 +640,15 @@ function addEntry(type = "out", existing = null) {
     notify("Add an account before recording an entry.", "error");
     return;
   }
-  ask(existing ? "Edit entry" : "Add entry", `<select name="type">${options(Object.entries(ENTRY_TYPES).map(([key, value]) => [key, value[0]]), existing?.type || type)}</select>
-    <input name="amount" type="number" inputmode="decimal" min="0.00000001" max="1000000000000" step="0.00000001" placeholder="Amount" value="${existing ? escapeHtml(existing.amt) : ""}" required>
+  ask(existing ? "Edit entry" : "Add entry", `<label><small>Type</small><select name="type">${options(Object.entries(ENTRY_TYPES).map(([key, value]) => [key, value[0]]), existing?.type || type)}</select></label>
+    <label><small>Amount</small><input name="amount" type="number" inputmode="decimal" min="0.00000001" max="1000000000000" step="0.00000001" placeholder="Amount" value="${existing ? escapeHtml(existing.amt) : ""}" required></label>
     <label><small>Account</small><select name="account">${options(accounts, existing?.acc || accounts[0][0])}</select></label>
     <label id="to-account"><small>To account</small><select name="to">${options(accounts, existing?.to || accounts[1]?.[0] || accounts[0][0])}</select></label>
     <p id="preview" aria-live="polite"></p>
-    <select name="category">${options(CATEGORY_NAMES.map((category) => [category, category]), existing?.cat)}</select>
+    <label><small>Category</small><select name="category">${options(CATEGORY_NAMES.map((category) => [category, category]), existing?.cat)}</select></label>
     <input name="person" maxlength="80" placeholder="Person’s name" value="${escapeHtml(existing?.person || "")}">
     <input name="note" maxlength="200" placeholder="Note (optional)" value="${escapeHtml(existing?.note || "")}">
-    <input name="date" type="date" value="${escapeHtml(existing?.date || today())}" required>`, async (values) => {
+    <label><small>Date</small><input name="date" type="date" value="${escapeHtml(existing?.date || today())}" required></label>`, async (values) => {
       const entry = {
         id: existing?.id || crypto.randomUUID(), type: values.type, amt: Number(values.amount),
         acc: values.account, date: values.date, note: values.note.trim(),
@@ -954,12 +960,12 @@ document.addEventListener("click", async (event) => {
       await saveSettings({ ...state, displayCurrency: currency });
     });
   if (button.id === "privacy-lock-settings") ask("Privacy lock", `<label><small>Lock after inactivity</small><select name="minutes">${options([["0", "Off"], ["1", "1 minute"], ["5", "5 minutes"], ["15", "15 minutes"]], String(privacyLock.getIdleMinutes()))}</select></label>
-    <small>Kharcha also locks when you switch away from the app. Unlocking asks Firebase to verify your account again.</small>`, async (values) => {
+    <small>Kharcha locks after the selected idle time. Reloading or switching apps does not force a lock.</small>`, async (values) => {
       privacyLock.setIdleMinutes(values.minutes);
       render();
       notify(Number(values.minutes) ? "Privacy lock updated." : "Privacy lock turned off.", "success");
     });
-  if (button.id === "limit") ask("Monthly spending limit",
+  if (["limit", "hero-limit"].includes(button.id)) ask("Monthly spending limit",
     `<small>Amount in ${escapeHtml(state.displayCurrency)}. 0 turns it off.</small><input name="limit" type="number" min="0" max="1000000000000" step="0.01" value="${convertAmount(state.limit, state.limitCurrency || "PKR") ?? 0}" placeholder="0 to turn off" required>`,
     async (values) => {
       const limit = Number(values.limit);
