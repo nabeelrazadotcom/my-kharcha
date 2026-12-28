@@ -1,7 +1,10 @@
-import { createElement, useLayoutEffect, useRef, useState } from "react";
+import { createElement, Fragment, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
+import { GlassLayer } from "./components/liquid-glass/glass-layer.tsx";
 import { GlassTabBar } from "./components/liquid-glass/glass-tab-bar.tsx";
+
+const glassButtonRoots = [];
 
 const svg = (...shapes) => createElement(
   "svg",
@@ -29,10 +32,12 @@ function Navigation({ initialTab }) {
     });
     const panel = document.querySelector("#view-content");
     panel?.setAttribute("role", "tabpanel");
-    panel?.setAttribute("aria-labelledby", `kharcha-tab-${selectedTab}`);
+    if (selectedTab) panel?.setAttribute("aria-labelledby", `kharcha-tab-${selectedTab}`);
+    else panel?.removeAttribute("aria-labelledby");
 
     const syncTab = (event) => {
-      if (TAB_VALUES.has(event.detail)) setSelectedTab(event.detail);
+      if (event.detail === null || event.detail === "") setSelectedTab(null);
+      else if (TAB_VALUES.has(event.detail)) setSelectedTab(event.detail);
     };
     document.addEventListener("kharcha:set-tab", syncTab);
     return () => document.removeEventListener("kharcha:set-tab", syncTab);
@@ -65,4 +70,27 @@ export function mountTabBar(element, initialTab) {
   const root = createRoot(element);
   flushSync(() => root.render(createElement(Navigation, { initialTab })));
   return root;
+}
+
+export function mountGlassButtons(elements) {
+  elements.forEach((element) => {
+    if (!element || element.dataset.glassMounted === "true") return;
+    const content = element.innerHTML;
+    element.dataset.glassHost = "";
+    element.dataset.glassMounted = "true";
+    const root = createRoot(element);
+    root.render(createElement(Fragment, null,
+      createElement(GlassLayer, {
+        surface: "hybrid",
+        floating: true,
+        tint: 0.58,
+        blur: 16,
+        swell: false,
+        flash: 0.25,
+        optics: { pointerLight: false },
+      }),
+      createElement("span", { className: "glass-button-content", dangerouslySetInnerHTML: { __html: content } }),
+    ));
+    glassButtonRoots.push(root);
+  });
 }

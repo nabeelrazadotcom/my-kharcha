@@ -9,6 +9,7 @@
     <meta name="description" content="A simple offline-friendly expense and loan tracker.">
     <title>My Kharcha</title>
     <link rel="manifest" href="./manifest.json">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23111820'/%3E%3Crect x='2' y='2' width='60' height='60' rx='16' fill='none' stroke='%23347fff' stroke-opacity='.45' stroke-width='2'/%3E%3Cpath d='M16 21.5A5.5 5.5 0 0 1 21.5 16H48v32H21.5A5.5 5.5 0 0 1 16 42.5z' fill='none' stroke='%238dbbff' stroke-width='3.5' stroke-linejoin='round'/%3E%3Cpath d='M16 22h26a6 6 0 0 1 6 6v2H38a4 4 0 0 0 0 8h10' fill='none' stroke='%238dbbff' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='39.5' cy='34' r='2.5' fill='%23d2b36d'/%3E%3C/svg%3E">
     <link rel="apple-touch-icon" href="./icon-192.png">
   </head>
   <body>
@@ -26,16 +27,20 @@
       <div id="tab-bar-root" hidden></div>
       <div id="add-control" class="add-control">
         <div id="add-menu" class="add-menu" role="group" aria-label="Choose an entry type" aria-hidden="true" hidden inert>
-          <button type="button" class="fan-action fan-spent" data-entry-type="out" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14l-1 13H6L5 7Z"/><path d="M9 7V5a3 3 0 0 1 6 0v2M9 11v5M15 11v5"/></svg><span>Spent</span></button>
-          <button type="button" class="fan-action fan-transfer" data-entry-type="move" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/></svg><span>Transfer</span></button>
-          <button type="button" class="fan-action fan-received" data-entry-type="in" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/><path d="M5 20h14"/></svg><span>Received</span></button>
+          <button type="button" class="fan-action fan-spent" data-entry-type="out" aria-label="Record spending" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14m-6-6 6 6 6-6"/><path d="M5 4h14"/></svg><span>Spent</span></button>
+          <button type="button" class="fan-action fan-transfer" data-entry-type="move" aria-label="Transfer between accounts" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h15m-4-4 4 4-4 4M20 16H5m4 4-4-4 4-4"/></svg><span>Transfer</span></button>
+          <button type="button" class="fan-action fan-received" data-entry-type="in" aria-label="Record money received" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/><path d="M5 20h14"/></svg><span>Received</span></button>
+          <button type="button" class="fan-action fan-lent" data-entry-type="lend" aria-label="Record money lent" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M7 8l5-5 5 5M5 15l7 6 7-6"/></svg><span>Lent</span></button>
+          <button type="button" class="fan-action fan-borrowed" data-entry-type="borrow" aria-label="Record money borrowed" tabindex="-1"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21V3M7 16l5 5 5-5M5 9l7-6 7 6"/></svg><span>Borrowed</span></button>
         </div>
         <button id="add" class="post-action" type="button" aria-label="Add entry" aria-expanded="false" aria-controls="add-menu" disabled>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>Add</span>
         </button>
       </div>
     </div>
-    <main id="view" aria-live="polite" aria-busy="true"><div id="view-content"><div class="loading-state" role="status"><span class="button-spinner" aria-hidden="true"></span><span>Loading your money…</span></div></div></main>
+    <main id="view" aria-busy="true"><div id="view-content"><div class="loading-state" role="status" aria-label="Loading Kharcha">
+      <span class="loading-wordmark" aria-hidden="true">KHARCHA<span class="loading-wordmark-fill">KHARCHA</span></span>
+    </div></div></main>
     <p id="status" role="status" aria-live="polite" hidden></p>
     <dialog id="dlg" aria-labelledby="dialog-title"></dialog>
     <noscript>This app requires JavaScript to work.</noscript>

@@ -36,7 +36,7 @@ type Period = { response: number; damping: number }
 
 export const TAB_BAR = {
   /** The selection landing on a tab, following a drag, and taking the width of its tab. */
-  settle: { response: 0.4, damping: 0.85 },
+  settle: { response: 0.32, damping: 1 },
   follow: { response: 0.2, damping: 0.85 },
   size: { response: 0.25, damping: 1 },
   /** Lifted, the lens is this much wider and taller than the resting pill (px), and magnifies by this much. */

@@ -1,5 +1,9 @@
 const GIS_SCRIPT = "https://accounts.google.com/gsi/client";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+const localDate = () => {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+};
 
 let gisLoadPromise;
 
@@ -48,7 +52,7 @@ export async function uploadBackupToGoogleDrive(clientId, backup) {
   const accessToken = await requestDriveAccess(clientId);
   const boundary = `kharcha_${crypto.randomUUID().replaceAll("-", "")}`;
   const metadata = {
-    name: `my-kharcha-${new Date().toISOString().slice(0, 10)}.json`,
+    name: `my-kharcha-${localDate()}.json`,
     mimeType: "application/json",
     description: "My Kharcha personal data backup",
   };

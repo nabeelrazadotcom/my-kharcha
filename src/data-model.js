@@ -26,11 +26,17 @@ export function createDefaultSettings() {
 
 export function normalizeSettings(value) {
   const defaults = createDefaultSettings();
-  if (!value || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS
-    || value.accounts.some((account) => !account || typeof account.id !== "string" || !account.id
+  if (!value || typeof value !== "object" || Array.isArray(value)) return defaults;
+  const accounts = [];
+  const accountIds = new Set();
+  const sourceAccounts = Array.isArray(value.accounts) ? value.accounts.slice(0, MAX_ACCOUNTS) : [];
+  sourceAccounts.forEach((account) => {
+    if (!account || typeof account.id !== "string" || !account.id || accountIds.has(account.id)
       || typeof account.name !== "string" || !Number.isFinite(account.start)
-      || (account.currency !== undefined && !isValidCurrency(account.currency)))
-    || new Set(value.accounts.map((account) => account.id)).size !== value.accounts.length) return defaults;
+      || (account.currency !== undefined && !isValidCurrency(account.currency))) return;
+    accounts.push(account);
+    accountIds.add(account.id);
+  });
   const budgets = {};
   if (value.budgets && typeof value.budgets === "object" && !Array.isArray(value.budgets)) {
     Object.entries(value.budgets).forEach(([category, amount]) => {
@@ -38,13 +44,12 @@ export function normalizeSettings(value) {
         && amount <= 1_000_000_000_000) budgets[category] = amount;
     });
   }
-  const accountIds = new Set(value.accounts.map((account) => account.id));
   const recurring = Array.isArray(value.recurring) && value.recurring.length <= 100
     ? value.recurring.filter((rule) => isValidRecurringRule(rule, accountIds)) : [];
   return {
     ...defaults,
     ...value,
-    accounts: value.accounts,
+    accounts,
     limit: Number.isFinite(value.limit) && value.limit >= 0 ? value.limit : 0,
     budgets,
     displayCurrency: isValidCurrency(value.displayCurrency) ? value.displayCurrency : "PKR",
@@ -115,7 +120,10 @@ export function calculateBalance(account, entries) {
     if (Number.isFinite(entry.amt) && entry.acc === account.id) {
       sum += (ENTRY_TYPES[entry.type]?.[1] || 0) * entry.amt;
     }
-    if (Number.isFinite(entry.amt) && entry.to === account.id) sum += entry.toAmt ?? entry.amt;
+    if (Number.isFinite(entry.amt) && entry.to === account.id) {
+      if (entry.toAmt === undefined) sum += entry.amt;
+      else if (Number.isFinite(entry.toAmt)) sum += entry.toAmt;
+    }
     return sum;
   }, 0);
 }

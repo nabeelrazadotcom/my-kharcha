@@ -5,7 +5,7 @@ import {
   sendEmailVerification, sendPasswordResetEmail, signOut, GoogleAuthProvider, signInWithPopup,
 } from "firebase/auth";
 import { app, auth, getDatabase } from "./firebase-client.js";
-import { fetchExchangeRate } from "./currency-service.js";
+import { fetchExchangeRate, readCachedExchangeRate } from "./currency-service.js";
 import { prepareGoogleDriveBackup, uploadBackupToGoogleDrive } from "./google-drive-backup.js";
 import { PrivacyLockController } from "./privacy-lock.js";
 import {
@@ -18,11 +18,27 @@ const privacyLock = new PrivacyLockController(auth, $("#dlg"));
 const COLORS = ["#8298ad", "#8b9b91", "#9d8f7d", "#8987a1", "#9b858a", "#728f98", "#929978"];
 const ANALYTICS_CONSENT_KEY = "kharcha-analytics-consent";
 const ERROR_CONSENT_KEY = "kharcha-error-monitoring-consent";
+const HERO_BALANCE_CACHE_PREFIX = "kharcha-hero-balance-v1:";
+function readPreference(key) {
+  try { return localStorage.getItem(key); }
+  catch { return null; }
+}
+function writePreference(key, value) {
+  try { localStorage.setItem(key, value); return true; }
+  catch { return false; }
+}
+function clearPreference(key) {
+  try { localStorage.removeItem(key); }
+  catch { /* Preferences are optional when browser storage is blocked. */ }
+}
 const ICONS = {
   wallet: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4H20v16H6.5A2.5 2.5 0 0 1 4 17.5z"/><path d="M4 7h13a3 3 0 0 1 3 3v1h-5a2 2 0 0 0 0 4h5"/><path d="M15 13h.01"/></svg>',
   plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   arrow: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h13v13"/><path d="M20 7 9 18l-5-5"/></svg>',
   receipt: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18l-3-2-4 2-4-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>',
+  chevronRight: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',
+  chevronLeft: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>',
+  google: '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill="#4285F4" d="M21.8 12.23c0-.72-.06-1.42-.18-2.09H12v3.96h5.5a4.7 4.7 0 0 1-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.52Z"/><path fill="#34A853" d="M12 22c2.76 0 5.07-.91 6.76-2.47l-3.3-2.56c-.91.61-2.08.98-3.46.98-2.66 0-4.91-1.8-5.72-4.21H2.87v2.64A10 10 0 0 0 12 22Z"/><path fill="#FBBC05" d="M6.28 13.74a6.02 6.02 0 0 1 0-3.48V7.62H2.87a10 10 0 0 0 0 8.76l3.41-2.64Z"/><path fill="#EA4335" d="M12 6.05c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.07 2.99 14.76 2 12 2a10 10 0 0 0-9.13 5.62l3.41 2.64C7.09 7.85 9.34 6.05 12 6.05Z"/></svg>',
   chart: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/></svg>',
   empty: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h4"/></svg>',
 };
@@ -34,25 +50,44 @@ let activeUser = null;
 let db = null;
 let repository = null;
 let unsubscribe = null;
+const INITIAL_LOAD_DURATION_MS = 2000;
+let hasLoadedUserData = false;
+let initialLoadStartedAt = 0;
+let initialLoadTimer = null;
+let pendingInitialDocuments = null;
 let reportMonth = "";
 let historyQuery = "";
 let historyType = "all";
 let historyAccount = "all";
 let fxRates = {};
 let fxRateDates = {};
+let fxRatesLoading = false;
+let heroCountFrame = null;
+let heroDisplayedAmount = 0;
+let heroCountInitialized = false;
+let pendingHeroAnimation = null;
 let analytics = null;
 let sentrySdk = null;
 let recurringRunActive = false;
 let tabBarMounted = false;
 let settingsWriteActive = false;
+let settingsView = false;
+let tutorialStep = 0;
+const TUTORIAL_STEPS = [
+  ["Your overview", "See your total balance, this month’s spending, your monthly limit, and your accounts together."],
+  ["Add money activity", "Use the floating Add button to record money spent, received, or transferred. Choose the account and add a note so it is easy to find later."],
+  ["Manage accounts", "Tap an account to update its details or balance. Accounts with history can be archived so old activity remains accurate."],
+  ["Find the rest", "Use the tabs for Activity, Loans, and Reports. Open Settings for currency, backups, privacy, account management, and sign out."],
+];
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 function formatMoney(amount, currency) {
   const fractionalDigits = ["BTC", "ETH", "SOL", "XRP", "LTC", "BNB", "ADA", "DOT", "AVAX", "LINK"].includes(currency) ? 8
     : ["USDT", "USDC"].includes(currency) ? 4 : 2;
-  const rounded = Math.round(amount * (10 ** fractionalDigits)) / (10 ** fractionalDigits);
+  let rounded = Math.round(amount * (10 ** fractionalDigits)) / (10 ** fractionalDigits);
+  if (Object.is(rounded, -0)) rounded = 0;
   if (currency === "PKR") return `${rounded < 0 ? "−" : ""}Rs ${Math.abs(rounded).toLocaleString("en-PK")}`;
-  if (currency === "USDT") return `${rounded < 0 ? "−" : ""}USDT ${Math.abs(rounded).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+  if (currency === "USDT") return `${rounded < 0 ? "−" : ""}USDT ${Math.abs(rounded).toLocaleString("en-US", { maximumFractionDigits: fractionalDigits })}`;
   try {
     return new Intl.NumberFormat("en-US", { style: "currency", currency, maximumFractionDigits: fractionalDigits }).format(rounded);
   } catch {
@@ -75,8 +110,16 @@ async function refreshFxRates() {
   const display = state.displayCurrency || "PKR";
   const currencies = [...new Set([
     ...state.accounts.map((account) => account.currency || "PKR"),
-    state.limitCurrency || "PKR", state.budgetsCurrency || "PKR",
+    ...(state.limit > 0 ? [state.limitCurrency || "PKR"] : []),
+    ...(Object.keys(state.budgets).length ? [state.budgetsCurrency || "PKR"] : []),
   ])].filter((currency) => currency !== display);
+  if (!currencies.length) {
+    fxRates = {};
+    fxRateDates = {};
+    fxRatesLoading = false;
+    return;
+  }
+  fxRatesLoading = true;
   const results = await Promise.all(currencies.map(async (currency) => {
     try {
       return [currency, await fetchExchangeRate(currency, display)];
@@ -86,6 +129,7 @@ async function refreshFxRates() {
     }
   }));
   if (!userId || activeUser?.uid !== userId || state.displayCurrency !== display) return;
+  fxRatesLoading = false;
   fxRates = {};
   fxRateDates = {};
   results.forEach(([currency, result]) => {
@@ -96,13 +140,105 @@ async function refreshFxRates() {
   });
   render();
 }
+function seedCachedFxRates() {
+  const display = state.displayCurrency || "PKR";
+  const currencies = [...new Set([
+    ...state.accounts.map((account) => account.currency || "PKR"),
+    ...(state.limit > 0 ? [state.limitCurrency || "PKR"] : []),
+    ...(Object.keys(state.budgets).length ? [state.budgetsCurrency || "PKR"] : []),
+  ])].filter((currency) => currency !== display);
+  currencies.forEach((currency) => {
+    const key = `${currency}_${display}`;
+    if (fxRates[key]) return;
+    const cached = readCachedExchangeRate(currency, display);
+    if (cached) {
+      fxRates[key] = cached.rate;
+      fxRateDates[key] = cached;
+    }
+  });
+}
+function readCachedHeroBalance(userId, currency) {
+  if (!userId) return null;
+  try {
+    const raw = JSON.parse(localStorage.getItem(`${HERO_BALANCE_CACHE_PREFIX}${userId}`) || "null");
+    if (raw && raw.currency === currency && Number.isFinite(raw.total)) return raw.total;
+  } catch {
+    return null;
+  }
+  return null;
+}
+function writeCachedHeroBalance(userId, currency, total) {
+  if (!userId || !Number.isFinite(total)) return;
+  try {
+    localStorage.setItem(`${HERO_BALANCE_CACHE_PREFIX}${userId}`, JSON.stringify({ currency, total }));
+  } catch {
+    // Ignore storage errors when localStorage is unavailable.
+  }
+}
+function formatHeroTotalHtml(amount, currency) {
+  const formatted = formatMoney(amount, currency);
+  if (currency === "PKR" && formatted.startsWith("Rs ")) {
+    return `<span class="hero-currency">Rs</span><span>${escapeHtml(formatted.slice(3))}</span>`;
+  }
+  if (currency === "PKR" && formatted.startsWith("−Rs ")) {
+    return `<span>−</span><span class="hero-currency">Rs</span><span>${escapeHtml(formatted.slice(4))}</span>`;
+  }
+  return escapeHtml(formatted);
+}
+function resetHeroBalanceAnimation() {
+  if (heroCountFrame !== null) {
+    cancelAnimationFrame(heroCountFrame);
+    heroCountFrame = null;
+  }
+  heroDisplayedAmount = 0;
+  heroCountInitialized = false;
+  pendingHeroAnimation = null;
+}
+function animateHeroBalance(from, to) {
+  if (heroCountFrame !== null) {
+    cancelAnimationFrame(heroCountFrame);
+    heroCountFrame = null;
+  }
+  const element = $(".hero-total");
+  if (!element || !Number.isFinite(to)) return;
+  const currency = state.displayCurrency || "PKR";
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || Math.abs(to - from) < 0.005) {
+    heroDisplayedAmount = to;
+    heroCountInitialized = true;
+    element.innerHTML = formatHeroTotalHtml(to, currency);
+    return;
+  }
+  const duration = 900;
+  const start = performance.now();
+  const step = (now) => {
+    if (!element.isConnected) {
+      heroCountFrame = null;
+      return;
+    }
+    const progress = Math.min(1, (now - start) / duration);
+    const eased = 1 - ((1 - progress) ** 3);
+    const current = from + ((to - from) * eased);
+    heroDisplayedAmount = current;
+    element.innerHTML = formatHeroTotalHtml(current, currency);
+    if (progress < 1) {
+      heroCountFrame = requestAnimationFrame(step);
+    } else {
+      heroCountFrame = null;
+      heroDisplayedAmount = to;
+      heroCountInitialized = true;
+      element.innerHTML = formatHeroTotalHtml(to, currency);
+    }
+  };
+  heroCountInitialized = true;
+  heroCountFrame = requestAnimationFrame(step);
+}
 const today = () => {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 const accountName = (id) => state.accounts.find((account) => account.id === id)?.name || "";
 const balance = (account) => calculateBalance(account, tx);
-const analyticsEnabled = () => localStorage.getItem(ANALYTICS_CONSENT_KEY) === "true";
+const analyticsEnabled = () => readPreference(ANALYTICS_CONSENT_KEY) === "true";
 
 let notificationTimer;
 function notify(message, kind = "info", duration = 5000) {
@@ -121,7 +257,8 @@ function beginButtonBusy(button, label, compact = false) {
   const originalLabel = button.getAttribute("aria-label");
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
-  button.innerHTML = `<span class="button-spinner" aria-hidden="true"></span>${compact ? "" : `<span>${escapeHtml(label)}</span>`}`;
+  const keepRefreshIcon = compact && button.classList.contains("refresh-rates");
+  if (!keepRefreshIcon) button.innerHTML = `<span class="button-spinner" aria-hidden="true"></span>${compact ? "" : `<span>${escapeHtml(label)}</span>`}`;
   if (compact) button.setAttribute("aria-label", label);
   return () => {
     if (!button.isConnected) return;
@@ -160,8 +297,72 @@ async function runButtonAction(button, label, action, errorMessage, compact = fa
   }
 }
 
-function loadingState(message) {
-  return `<div class="loading-state" role="status"><span class="button-spinner" aria-hidden="true"></span><span>${escapeHtml(message)}</span></div>`;
+function loadingState() {
+  return `<div class="loading-state" role="status" aria-label="Loading Kharcha">
+    <span class="loading-wordmark" aria-hidden="true">KHARCHA<span class="loading-wordmark-fill">KHARCHA</span></span>
+  </div>`;
+}
+
+function resetInitialLoader() {
+  clearTimeout(initialLoadTimer);
+  initialLoadTimer = null;
+  initialLoadStartedAt = 0;
+  pendingInitialDocuments = null;
+  document.querySelectorAll(".kharcha-reveal-brand").forEach((node) => node.remove());
+}
+
+function revealHomeFromLoader(sourceRect) {
+  const dock = $(".bottom-dock");
+  const viewContent = $("#view-content");
+  const brand = viewContent?.querySelector(".brand-name");
+  if (!sourceRect || !brand || !viewContent || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (dock && activeUser) dock.hidden = false;
+    return;
+  }
+  const targetRect = brand.getBoundingClientRect();
+  if (!targetRect.width || !targetRect.height) {
+    if (dock && activeUser) dock.hidden = false;
+    return;
+  }
+
+  const clone = document.createElement("span");
+  clone.className = "kharcha-reveal-brand";
+  clone.textContent = "KHARCHA";
+  clone.setAttribute("aria-hidden", "true");
+  clone.style.left = `${sourceRect.left}px`;
+  clone.style.top = `${sourceRect.top}px`;
+  document.body.append(clone);
+
+  brand.classList.add("is-reveal-hidden");
+  if (dock && activeUser) dock.hidden = false;
+
+  const scale = targetRect.height / sourceRect.height;
+  const dx = targetRect.left - sourceRect.left;
+  const dy = targetRect.top - sourceRect.top;
+
+  const brandFlight = clone.animate([
+    { transform: "translate(0px, 0px) scale(1)" },
+    { transform: `translate(${dx}px, ${dy}px) scale(${scale})` },
+  ], { duration: 640, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "forwards" });
+
+  viewContent.animate([
+    { opacity: 0 },
+    { opacity: 0, offset: 0.32 },
+    { opacity: 1 },
+  ], { duration: 640, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "both" });
+
+  if (dock && !dock.hidden) {
+    dock.animate([
+      { opacity: 0, transform: "translateY(10px)" },
+      { opacity: 0, transform: "translateY(10px)", offset: 0.32 },
+      { opacity: 1, transform: "translateY(0px)" },
+    ], { duration: 640, easing: "cubic-bezier(.22, 1, .36, 1)", fill: "both" });
+  }
+
+  brandFlight.onfinish = () => {
+    brand.classList.remove("is-reveal-hidden");
+    clone.remove();
+  };
 }
 
 function loadFailure(message) {
@@ -171,8 +372,9 @@ function loadFailure(message) {
 async function mountLiquidTabBar() {
   if (tabBarMounted) return;
   try {
-    const { mountTabBar } = await import("./liquid-tabbar.js");
+    const { mountTabBar, mountGlassButtons } = await import("./liquid-tabbar.js");
     mountTabBar($("#tab-bar-root"), tab);
+    mountGlassButtons([$("#add")]);
     $("#tab-bar-root").hidden = false;
     $("#tab-bar-fallback").hidden = true;
     tabBarMounted = true;
@@ -184,17 +386,199 @@ async function mountLiquidTabBar() {
   }
 }
 
-function openDialog(html) {
+function openDialog(html, origin = null) {
   const dialog = $("#dlg");
+  dialog.removeAttribute("data-entry-dialog");
+  ["left", "top", "right", "bottom", "margin", "transform"].forEach((property) => dialog.style.removeProperty(property));
   dialog.innerHTML = html;
+  const isEntryDialog = Boolean(dialog.querySelector("form.entry-form"));
+  if (isEntryDialog) dialog.dataset.entryDialog = "true";
   if (!dialog.open) dialog.showModal();
+  if (!origin || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const from = typeof origin.getBoundingClientRect === "function" ? origin.getBoundingClientRect() : origin;
+  let to = dialog.getBoundingClientRect();
+  if (!from.width || !from.height || !to.width || !to.height) return;
+  if (isEntryDialog && window.matchMedia("(max-width: 599px)").matches) {
+    dialog.style.left = `${to.left}px`;
+    dialog.style.top = `${to.top}px`;
+    dialog.style.right = "auto";
+    dialog.style.bottom = "auto";
+    dialog.style.margin = "0";
+    dialog.style.transform = "none";
+    to = dialog.getBoundingClientRect();
+  }
+  const animation = dialog.animate([
+    {
+      transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`,
+      transformOrigin: "top left",
+      opacity: 0.7,
+      filter: "brightness(1.16) saturate(1.18)",
+    },
+    { transform: "translate(0, 0) scale(1, 1)", transformOrigin: "top left", opacity: 1, filter: "none" },
+  ], { duration: 430, easing: "cubic-bezier(.18, .82, .2, 1)", fill: "both" });
+  animation.onfinish = () => animation.cancel();
 }
 
-function ask(title, fields, onSave) {
-  openDialog(`<form><h3 id="dialog-title">${escapeHtml(title)}</h3>${fields}
+const PK_ACCOUNT_BRANDS = [
+  ["ABHI Microfinance Bank", "Bank", "Finca"], ["Al Baraka Bank Pakistan", "Bank", "Al Baraka"],
+  ["Allied Bank", "Bank", "ABL"], ["Apna Microfinance Bank", "Bank", "Apna Bank"],
+  ["ASA Microfinance Bank", "Bank", "ASA Bank"], ["Askari Bank", "Bank"],
+  ["Bank Alfalah", "Bank", "Alfalah"], ["Bank AL Habib", "Bank", "Al Habib"],
+  ["BankIslami", "Bank", "Bank Islami"], ["Bank Makramah", "Bank", "BML"],
+  ["Bank of China", "Bank", "BOC"], ["The Bank of Khyber", "Bank", "BOK", "Bank of Khyber"],
+  ["The Bank of Punjab", "Bank", "BOP", "Bank of Punjab"], ["Citibank Pakistan", "Bank", "Citi"],
+  ["Deutsche Bank Pakistan", "Bank", "Deutsche Bank"], ["Digitt+", "Wallet", "Digitt Plus"],
+  ["Dubai Islamic Bank Pakistan", "Bank", "DIB"], ["Easypaisa", "Bank & wallet", "Easypaisa Bank"],
+  ["Faysal Bank", "Bank", "Faysal"], ["First Women Bank", "Bank", "FWBL"],
+  ["Habib Metropolitan Bank", "Bank", "Habib Metro", "HMB"],
+  ["Halan Microfinance Bank", "Bank", "Advans"], ["HBL", "Bank", "Habib Bank", "Habib Bank Limited"],
+  ["HBL Konnect", "Wallet", "Konnect"], ["HBL Microfinance Bank", "Bank", "HBL MFB"],
+  ["ICBC Pakistan", "Bank", "Industrial and Commercial Bank of China"],
+  ["JazzCash", "Wallet", "Jazz Cash", "Mobilink wallet"], ["JS Bank", "Bank", "JSBL"],
+  ["Keenu", "Wallet", "Wemsol"], ["Khushhali Microfinance Bank", "Bank", "Khushhali Bank"],
+  ["LOLC Microfinance Bank", "Bank", "Pak Oman Microfinance Bank"],
+  ["Mashreq Bank Pakistan", "Bank", "Mashreq"], ["MCB Bank", "Bank", "MCB"],
+  ["MCB Islamic Bank", "Bank", "MCB Islamic"], ["Meezan Bank", "Bank", "Meezan"],
+  ["Mobilink Microfinance Bank", "Bank", "Mobilink Bank"],
+  ["National Bank of Pakistan", "Bank", "NBP"], ["NayaPay", "Wallet", "Naya Pay"],
+  ["NRSP Microfinance Bank", "Bank", "NRSP"], ["OneZapp", "Wallet", "E-Processing Systems"],
+  ["OPay", "Wallet", "Finja"], ["The Punjab Provincial Cooperative Bank", "Bank", "PPCBL", "Punjab Provincial Cooperative Bank"],
+  ["Raqami Islamic Digital Bank", "Bank", "Raqami"], ["SadaPay", "Wallet", "Sada Pay"],
+  ["Samba Bank", "Bank"], ["Sindh Bank", "Bank"],
+  ["Sindh Microfinance Bank", "Bank", "Sindh MFB"], ["Soneri Bank", "Bank"],
+  ["Standard Chartered Pakistan", "Bank", "Standard Chartered"],
+  ["United Bank Limited", "Bank", "UBL"], ["U Microfinance Bank", "Bank", "UBank"],
+  ["UPaisa", "Wallet", "U Paisa"], ["Zarai Taraqiati Bank", "Bank", "ZTBL"],
+  ["Zindigi", "Wallet", "JS Zindigi"],
+];
+
+function setupBankDirectorySearch() {
+  const form = $("#dlg form");
+  const search = form?.querySelector("#bank-search");
+  const name = form?.querySelector("#account-name");
+  const results = form?.querySelector("#bank-search-results");
+  const modeButton = form?.querySelector("#account-name-mode");
+  if (!search || !name || !results || !modeButton) return;
+
+  let timer;
+  let activeIndex = -1;
+  let mode = "bank";
+  const closeResults = () => {
+    results.hidden = true;
+    search.setAttribute("aria-expanded", "false");
+    search.removeAttribute("aria-activedescendant");
+    activeIndex = -1;
+  };
+  const chooseBank = (bank) => {
+    name.value = bank.name;
+    closeResults();
+  };
+  const showResults = (banks) => {
+    results.replaceChildren();
+    banks.forEach((bank, index) => {
+      const option = document.createElement("li");
+      option.id = `bank-option-${index}`;
+      option.className = "bank-search-option";
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      option.tabIndex = -1;
+      const title = document.createElement("b");
+      title.textContent = bank.name;
+      option.append(title);
+      const kind = document.createElement("small");
+      kind.textContent = bank.type;
+      option.append(kind);
+      option.addEventListener("pointerdown", (event) => event.preventDefault());
+      option.addEventListener("click", () => chooseBank(bank));
+      results.append(option);
+    });
+    results.hidden = banks.length === 0;
+    search.setAttribute("aria-expanded", banks.length ? "true" : "false");
+    activeIndex = -1;
+    search.removeAttribute("aria-activedescendant");
+  };
+  const searchBanks = (query) => {
+    const normalized = query.toLocaleLowerCase();
+    const banks = PK_ACCOUNT_BRANDS.filter(([brand, , ...aliases]) =>
+      [brand, ...aliases].some((term) => term.toLocaleLowerCase().includes(normalized)))
+      .map(([brand, type]) => ({ name: brand, type }));
+    showResults(banks);
+  };
+
+  search.addEventListener("input", () => {
+    name.value = "";
+    clearTimeout(timer);
+    closeResults();
+    results.replaceChildren();
+    const query = search.value.trim();
+    timer = setTimeout(() => {
+      if (query.length < 2 || !navigator.onLine || mode !== "bank") closeResults();
+      else searchBanks(query);
+    }, 80);
+  });
+  search.addEventListener("keydown", (event) => {
+    const items = [...results.querySelectorAll('[role="option"]')];
+    if (event.key === "ArrowDown" && items.length) {
+      event.preventDefault();
+      activeIndex = Math.min(activeIndex + 1, items.length - 1);
+    } else if (event.key === "ArrowUp" && items.length) {
+      event.preventDefault();
+      activeIndex = Math.max(activeIndex - 1, 0);
+    } else if (event.key === "Enter" && activeIndex >= 0) {
+      event.preventDefault();
+      items[activeIndex]?.click();
+      return;
+    } else if (event.key === "Escape") {
+      closeResults();
+      return;
+    } else return;
+    items.forEach((item, index) => item.setAttribute("aria-selected", String(index === activeIndex)));
+    search.setAttribute("aria-activedescendant", items[activeIndex].id);
+  });
+  search.addEventListener("focus", () => {
+    if (results.children.length && mode === "bank") {
+      results.hidden = false;
+      search.setAttribute("aria-expanded", "true");
+    }
+  });
+  modeButton.addEventListener("click", () => {
+    clearTimeout(timer);
+    mode = mode === "bank" ? "custom" : "bank";
+    const custom = mode === "custom";
+    search.closest("label").hidden = custom;
+    name.readOnly = !custom;
+    name.placeholder = custom ? "e.g. Cash wallet, Binance" : "Select a Pakistani bank or wallet";
+    form.querySelector("#account-name-label").textContent = custom ? "Custom account name" : "Selected bank or wallet";
+    modeButton.textContent = custom ? "Search banks & wallets" : "Use a custom account name";
+    name.value = "";
+    closeResults();
+    if (!custom) {
+      search.value = "";
+      results.replaceChildren();
+    }
+    if (custom) name.focus();
+    else search.focus();
+  });
+  const syncOnlineState = () => {
+    search.disabled = !navigator.onLine;
+    search.placeholder = navigator.onLine ? "Search Pakistani banks & wallets" : "Connect to search banks & wallets";
+    if (!navigator.onLine) closeResults();
+  };
+  syncOnlineState();
+  window.addEventListener("online", syncOnlineState);
+  window.addEventListener("offline", syncOnlineState);
+  $("#dlg").addEventListener("close", () => {
+    clearTimeout(timer);
+    window.removeEventListener("online", syncOnlineState);
+    window.removeEventListener("offline", syncOnlineState);
+  }, { once: true });
+}
+
+function ask(title, fields, onSave, { origin = null, className = "" } = {}) {
+  openDialog(`<form${className ? ` class="${escapeHtml(className)}"` : ""}><h3 id="dialog-title">${escapeHtml(title)}</h3>${fields}
     <p class="form-error" role="alert"></p>
     <button class="primary" type="submit">Save</button>
-    <button type="button" data-close-dialog>Cancel</button></form>`);
+    <button class="secondary" type="button" data-close-dialog>Cancel</button></form>`, origin);
   const dialog = $("#dlg");
   const form = dialog.querySelector("form");
   form.onsubmit = async (event) => {
@@ -233,14 +617,38 @@ const options = (items, selected) => items.map(([value, label]) =>
   `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`).join("");
 
 function loadDocuments(nextDocuments) {
+  let revealSourceRect = null;
+  if (!hasLoadedUserData) {
+    if (initialLoadStartedAt) {
+      const elapsed = performance.now() - initialLoadStartedAt;
+      const remaining = INITIAL_LOAD_DURATION_MS - elapsed;
+      if (remaining > 0) {
+        pendingInitialDocuments = nextDocuments;
+        if (!initialLoadTimer) {
+          initialLoadTimer = window.setTimeout(() => {
+            initialLoadTimer = null;
+            const documentsToLoad = pendingInitialDocuments;
+            pendingInitialDocuments = null;
+            if (documentsToLoad) loadDocuments(documentsToLoad);
+          }, remaining);
+        }
+        return;
+      }
+    }
+    revealSourceRect = $(".loading-wordmark")?.getBoundingClientRect() || null;
+    resetInitialLoader();
+  }
+  hasLoadedUserData = true;
   documents = nextDocuments;
   const settingsDocument = documents.find((document) => document.id === "settings");
   state = normalizeSettings(settingsDocument || state);
   tx = documents.filter((document) => document.id !== "settings");
   tx.sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
+  seedCachedFxRates();
   $("#add").disabled = false;
   $("#view").setAttribute("aria-busy", "false");
   render();
+  if (revealSourceRect) revealHomeFromLoader(revealSourceRect);
   void refreshFxRates();
   void generateDueRecurringEntries();
 }
@@ -369,9 +777,63 @@ function openLoans() {
 function pageHeader(title, subtitle) {
   const isHome = title === "Overview";
   return `<header class="app-topbar${isHome ? " app-topbar--home" : ""}">
-    <div class="brand"><span class="brand-mark">${ICONS.wallet}</span><span><span class="brand-name">Kharcha</span>${isHome ? "" : `<span class="brand-caption">Your money, in balance</span>`}</span></div>
-    <button id="privacy-lock-settings" class="icon-button privacy-lock-button" type="button" aria-label="Privacy lock settings" title="Privacy lock settings"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v3"/></svg></button>
-  </header>${isHome ? "" : `<h1 class="page-heading">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p>`}`;
+    <div class="brand"><span class="brand-mark">${ICONS.wallet}</span><span><span class="brand-name">KHARCHA</span><span class="brand-caption">Your money, in balance</span></span></div>
+    <div class="topbar-actions"><button id="open-tutorial" class="icon-button" type="button" aria-label="Tutorial" title="Tutorial"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.6 1.4c-.9 1.1-2.2 1.4-2.2 3.1M12 17.5h.01"/></svg></button>
+    <button id="open-settings" class="icon-button${settingsView ? " is-current" : ""}" type="button" aria-label="Settings" title="Settings"${settingsView ? ' aria-current="page"' : ""}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 .99-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51.99H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></button></div>
+  </header>${isHome ? "" : `<h1 class="page-heading" tabindex="-1">${escapeHtml(title)}</h1><p class="page-subtitle">${escapeHtml(subtitle)}</p>`}`;
+}
+
+function renderSettings() {
+  const accountRows = state.accounts.map((account) => {
+    const currency = account.currency || "PKR";
+    const status = account.archived ? "Archived" : "Active";
+    return `<button class="settings-account-row" type="button" data-account="${escapeHtml(account.id)}">
+    <span class="settings-account-copy"><b>${escapeHtml(account.name)}</b><small>${status} · ${escapeHtml(showAmount(balance(account), currency))}</small></span>
+    <span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></button>`;
+  }).join("");
+  return `${pageHeader("Settings", "Preferences, privacy, and account management.")}
+    <button id="settings-back" class="secondary settings-back" type="button" aria-label="Back to previous screen"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5-7 7 7 7"/><path d="M8 12h12"/></svg><span>Back</span></button>
+    <div class="settings-grid">
+      <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Accounts</h2><p>Manage balances, names, and active status.</p></div><button id="new-account" class="icon-button" type="button" aria-label="Add account">${ICONS.plus}</button></div>
+        ${accountRows ? `<div class="settings-account-list">${accountRows}</div>` : `${emptyState("No accounts yet", "Add your first account to start tracking your money.")}<button id="first-account" class="primary" type="button">Create your first account</button>`}
+      </section>
+      <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Preferences</h2><p>Things you rarely need to change.</p></div></div>
+        <button id="display-currency" class="secondary settings-action" type="button"><span>Display currency</span><b>${escapeHtml(state.displayCurrency)}</b></button>
+        <button id="privacy-lock-settings" class="secondary settings-action" type="button"><span>Privacy lock</span><b>${privacyLock.getIdleMinutes() ? `After ${privacyLock.getIdleMinutes()} min` : "Off"}</b></button>
+      </section>
+      <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Data and backup</h2><p>Your data stays in your Firebase account.</p></div></div>
+        <button id="export" class="secondary settings-action" type="button"><span>Export backup</span><span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></button>
+        <button id="import" class="secondary settings-action" type="button"><span>Restore backup</span><span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></button>
+        <button id="drive-backup" class="secondary settings-action" type="button">${import.meta.env.VITE_GOOGLE_CLIENT_ID ? "Back up to Google Drive" : "Google Drive backup · setup needed"}</button>
+        <small>Drive backup is manual. It requests access only to files created or opened by Kharcha; no Drive access token is saved.</small>
+      </section>
+      <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Privacy and account</h2><p>Optional analytics and sign-in controls.</p></div></div>
+        <button id="analytics-toggle" class="secondary settings-action" type="button">${analyticsEnabled() ? "Disable" : "Enable"} analytics</button>
+        <button id="error-monitoring-toggle" class="secondary settings-action" type="button" ${import.meta.env.VITE_SENTRY_DSN ? "" : "disabled"}>${import.meta.env.VITE_SENTRY_DSN ? `${readPreference(ERROR_CONSENT_KEY) === "true" ? "Disable" : "Enable"} error reporting` : "Error reporting is not configured"}</button>
+        <small>Analytics and error reporting stay off until enabled. Privacy lock activates after the selected idle time, not when the app is hidden or reloaded.</small>
+        ${activeUser && !activeUser.emailVerified ? `<p class="warning" role="status">Verify your email to help secure account recovery.<button id="verify-email" class="secondary" type="button">Resend verification</button></p>` : ""}
+        <button id="logout" class="danger-button settings-action" type="button">Sign out</button>
+      </section>
+    </div>`;
+}
+
+function openTutorial() {
+  tutorialStep = 0;
+  openDialog(`<section class="tutorial-dialog" aria-labelledby="tutorial-title"><p class="tutorial-progress" id="tutorial-progress" aria-live="polite"></p>
+    <h2 id="tutorial-title"></h2><p id="tutorial-copy"></p><div class="tutorial-actions">
+      <button id="tutorial-previous" class="secondary" type="button">Back</button>
+      <button id="tutorial-next" class="primary" type="button">Next</button>
+    </div><button type="button" class="text-action tutorial-close" data-close-dialog>Close tutorial</button></section>`);
+  updateTutorial();
+}
+
+function updateTutorial() {
+  const [title, copy] = TUTORIAL_STEPS[tutorialStep];
+  $("#tutorial-progress").textContent = `Step ${tutorialStep + 1} of ${TUTORIAL_STEPS.length}`;
+  $("#tutorial-title").textContent = title;
+  $("#tutorial-copy").textContent = copy;
+  $("#tutorial-previous").disabled = tutorialStep === 0;
+  $("#tutorial-next").textContent = tutorialStep === TUTORIAL_STEPS.length - 1 ? "Finish" : "Next";
 }
 
 let addMenuCloseTimer;
@@ -394,7 +856,7 @@ function setAddMenuOpen(open) {
   } else {
     control.classList.remove("is-open");
     addMenuCloseTimer = window.setTimeout(() => { menu.hidden = true; },
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 210);
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 350);
   }
 }
 
@@ -445,17 +907,32 @@ function renderHome() {
   const missingExpenseRates = tx.some((entry) => entry.type === "out" && entry.date?.startsWith(month)
     && convertAmount(entry.amt, state.accounts.find((account) => account.id === entry.acc)?.currency || "PKR") === null);
   const monthEstimate = now.getDate() >= 5 && spentToDate > 0 ? spentToDate / now.getDate() * daysInMonth : 0;
-  const accountTotals = state.accounts.map((account) => convertAmount(balance(account), account.currency || "PKR"));
-  const total = accountTotals.every(Number.isFinite) ? accountTotals.reduce((sum, amount) => sum + amount, 0) : null;
+  const accountTotals = state.accounts.map((account) => {
+    const value = balance(account);
+    return value === 0 ? 0 : convertAmount(value, account.currency || "PKR");
+  });
+  const liveTotal = accountTotals.every(Number.isFinite) ? accountTotals.reduce((sum, amount) => sum + amount, 0) : null;
+  if (liveTotal !== null) writeCachedHeroBalance(activeUser?.uid, state.displayCurrency, liveTotal);
+  const cachedTotal = readCachedHeroBalance(activeUser?.uid, state.displayCurrency);
+  const targetTotal = liveTotal ?? cachedTotal;
   const latestRateDate = Object.values(fxRateDates).map((rate) => rate.date).sort().at(-1);
   const usingCachedRates = Object.values(fxRateDates).some((rate) => rate.stale);
   const remaining = limit - spent;
   const activeAccounts = state.accounts.filter((account) => !account.archived);
   const archivedAccounts = state.accounts.filter((account) => account.archived);
-  const formattedTotal = total === null ? "Rates unavailable" : formatMoney(total, state.displayCurrency);
-  const heroTotal = state.displayCurrency === "PKR" && formattedTotal.startsWith("Rs ")
-    ? `<span class="hero-currency">Rs</span><span>${escapeHtml(formattedTotal.slice(3))}</span>`
-    : escapeHtml(formattedTotal);
+  let heroTotal;
+  pendingHeroAnimation = null;
+  if (targetTotal === null) {
+    heroTotal = fxRatesLoading ? formatHeroTotalHtml(0, state.displayCurrency) : "Rates unavailable";
+  } else {
+    const fromAmount = heroCountInitialized ? heroDisplayedAmount : 0;
+    if (!heroCountInitialized || Math.abs(targetTotal - heroDisplayedAmount) > 0.005) {
+      heroTotal = formatHeroTotalHtml(fromAmount, state.displayCurrency);
+      pendingHeroAnimation = [fromAmount, targetTotal];
+    } else {
+      heroTotal = formatHeroTotalHtml(targetTotal, state.displayCurrency);
+    }
+  }
   const rateTitle = latestRateDate
     ? `Refresh exchange rates. Reference rates as of ${latestRateDate}${usingCachedRates ? ", using saved rates while offline" : ""}`
     : "Refresh exchange rates";
@@ -463,7 +940,7 @@ function renderHome() {
     `<button class="account-card" type="button" data-account="${escapeHtml(account.id)}" style="--account-color:${COLORS[index % COLORS.length]}" aria-label="Manage ${escapeHtml(account.name)}, ${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}">
       <span class="account-name"><i class="account-dot"></i>
         <span>${escapeHtml(account.name)}</span></span>
-      <span class="account-balance-row"><b class="account-balance">${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}</b><span class="account-edit-mark" aria-hidden="true">›</span></span></button>`).join("");
+      <span class="account-balance-row"><b class="account-balance">${escapeHtml(showAmount(balance(account), account.currency || "PKR"))}</b><span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></span></button>`).join("");
   const overviewCategories = categories.slice(0, 4).map(([category, amount]) => {
     const nativeBudget = Number(state.budgets[category]) || 0;
     const budget = convertAmount(nativeBudget, state.budgetsCurrency || "PKR");
@@ -476,70 +953,51 @@ function renderHome() {
       <div class="surface-card hero-card">
         <span class="eyebrow">TOTAL BALANCE · ${escapeHtml(state.displayCurrency)}</span>
         <p class="hero-total">${heroTotal}</p>
-        <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="${escapeHtml(rateTitle)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg></button>
+        <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="${escapeHtml(rateTitle)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 10"/><path d="M3 4v6h6"/><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 14"/><path d="M21 20v-6h-6"/></svg></button>
         <div class="hero-divider"></div>
         <div class="hero-meta"><div class="hero-stat"><span>Spent this month</span><b>${formatMoney(spent, state.displayCurrency)}</b></div>
-          ${hasLimit ? `<div class="hero-stat"><span>${convertedLimit === null ? "Monthly limit" : remaining >= 0 ? "Still available" : "Over monthly limit"}</span><b>${convertedLimit === null ? "Rate unavailable" : formatMoney(Math.abs(remaining), state.displayCurrency)}</b></div>` : `<div class="hero-stat"><span>Monthly limit</span><button id="hero-limit" class="set-limit-pill" type="button">+ Set limit</button></div>`}
+          ${hasLimit ? `<div class="hero-stat"><span>${convertedLimit === null ? "Monthly limit" : remaining >= 0 ? "Still available" : "Over monthly limit"}</span><b>${convertedLimit === null ? "Rate unavailable" : formatMoney(Math.abs(remaining), state.displayCurrency)}</b></div>` : ""}
         </div>
+        ${!fxRatesLoading && liveTotal === null && cachedTotal !== null ? `<p class="month-estimate">Showing saved balance while exchange rates are unavailable.</p>` : ""}
         ${missingExpenseRates ? `<p class="month-estimate">Some spending is omitted because its currency rate is unavailable.</p>` : ""}
-        ${monthEstimate ? `<p class="month-estimate">At this pace, you may spend about ${formatMoney(monthEstimate, state.displayCurrency)} this month.</p>` : ""}
+        ${!hasLimit ? `<div class="hero-footer">${monthEstimate ? `<p class="month-estimate">At this pace, you may spend about ${formatMoney(monthEstimate, state.displayCurrency)} this month.</p>` : ""}<p class="hero-no-limit"><i class="hero-no-limit-dot" aria-hidden="true"></i><span>Spending without Limits</span></p></div>` : monthEstimate ? `<p class="month-estimate">At this pace, you may spend about ${formatMoney(monthEstimate, state.displayCurrency)} this month.</p>` : ""}
         ${limit ? `<div class="limit-panel"><div class="bar" role="progressbar" aria-label="Monthly spending limit"
-          aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${spent}">
+          aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${Math.min(Math.max(spent, 0), limit)}" aria-valuetext="${escapeHtml(formatMoney(spent, state.displayCurrency))} spent of ${escapeHtml(formatMoney(limit, state.displayCurrency))}">
           <i style="width:${Math.min(progress, 1) * 100}%;background:${progress >= 1 ? "var(--bad)" : "var(--accent)"}"></i></div>
           <p>${progress >= 1 ? `Over your limit by ${formatMoney(spent - limit, state.displayCurrency)}` :
-          `${progress >= .8 ? "Getting close. " : ""}${formatMoney(remaining, state.displayCurrency)} left · about ${formatMoney(Math.floor(remaining / daysLeft), state.displayCurrency)} per day`}</p>
+          `${progress >= .8 ? "Getting close. " : ""}${formatMoney(remaining, state.displayCurrency)} left · about ${formatMoney(remaining / daysLeft, state.displayCurrency)} per day`}</p>
         </div>` : ""}
       </div>
     </section>
-    <section class="dashboard-section">
-      <div class="section-heading"><div><h2>Your accounts</h2></div>
-        <button id="new-account" class="icon-button" type="button" aria-label="Add account">${ICONS.plus}</button></div>
-      ${activeAccounts.length ? `<div class="account-grid">${accountCards}<button id="new-account-card" class="account-add" type="button">${ICONS.plus}<span>Add account</span></button></div>` :
-    `<div class="surface-card overview-card">${emptyState("Start with an account", "Add a cash wallet, bank account, or anything else you use. You choose the name and starting balance.")}<button id="first-account" class="primary" type="button">Create your first account</button></div>`}
-      ${archivedAccounts.length ? `<details class="archived-accounts"><summary>Archived accounts (${archivedAccounts.length})</summary>${archivedAccounts.map((account) =>
-        `<button class="secondary" type="button" data-account="${escapeHtml(account.id)}">${escapeHtml(account.name)} · Restore or manage</button>`).join("")}</details>` : ""}
+    <section class="dashboard-section dashboard-column">
+      <div>
+        <div class="section-heading"><div><h2>Your accounts</h2></div>
+          <button id="new-account" class="icon-button" type="button" aria-label="Add account">${ICONS.plus}</button></div>
+        ${activeAccounts.length ? `<div class="account-grid">${accountCards}</div>` :
+      `<div class="surface-card overview-card">${emptyState("Start with an account", "Add a cash wallet, bank account, or anything else you use. You choose the name and starting balance.")}<button id="first-account" class="primary" type="button">Create your first account</button></div>`}
+        ${archivedAccounts.length ? `<details class="archived-accounts"><summary>Archived accounts (${archivedAccounts.length})</summary>${archivedAccounts.map((account) =>
+          `<button class="secondary" type="button" data-account="${escapeHtml(account.id)}">${escapeHtml(account.name)} · Restore or manage</button>`).join("")}</details>` : ""}
+      </div>
+      <div class="surface-card overview-card">
+        <div class="section-heading"><div><h2>Recurring items</h2><p>Monthly expenses and income</p></div>
+          <button id="new-recurring" class="icon-button" type="button" aria-label="Add recurring item"${activeAccounts.length ? "" : " disabled"}>${ICONS.plus}</button></div>
+        ${state.recurring.length ? state.recurring.map((rule) => `<div class="recurring-item"><span class="item-copy"><b>${escapeHtml(rule.note || (rule.type === "out" ? rule.cat : "Income"))}</b><small>${escapeHtml(rule.active === false ? "Paused" : `Every month on day ${rule.day}`)} · ${escapeHtml(accountName(rule.acc))}</small></span><div class="recurring-actions"><b class="item-amount">${escapeHtml(formatMoney(rule.amt, state.accounts.find((account) => account.id === rule.acc)?.currency || "PKR"))}</b><button class="secondary" type="button" data-recurring="${escapeHtml(rule.id)}">${rule.active === false ? "Resume" : "Pause"}</button><button class="delete-entry" type="button" data-recurring-delete="${escapeHtml(rule.id)}" aria-label="Delete ${escapeHtml(rule.note || (rule.type === "out" ? rule.cat : "recurring item"))}">Delete</button></div></div>`).join("") : emptyState("No recurring items", "Add a monthly expense or income to create entries automatically.")}
+        <small>Kharcha creates one entry per scheduled month when you open the app online. You can edit or delete generated entries in Activity.</small>
+      </div>
     </section>
-    <section class="dashboard-section overview-column">
-      <div class="section-heading"><div><h2>Quick actions</h2><p>Move money or set a monthly target</p></div></div>
-      <div class="quick-actions">
-        <button id="transfer" class="primary quick-action" type="button"${activeAccounts.length < 2 ? " disabled" : ""}>${ICONS.arrow}<span>Transfer money</span></button>
-        <button id="limit" class="secondary quick-action" type="button">${ICONS.chart}<span>${hasLimit ? "Edit monthly limit" : "Set monthly limit"}</span></button>
+    <section class="dashboard-section dashboard-column overview-column">
+      <div>
+        <div class="section-heading"><div><h2>Quick actions</h2><p>Move money or set a spending limit</p></div></div>
+        <div class="quick-actions">
+          <button id="transfer" class="primary quick-action" type="button"${activeAccounts.length < 2 ? " disabled" : ""}>${ICONS.arrow}<span>Transfer money</span></button>
+          <button id="hero-limit" class="secondary quick-action" type="button">${hasLimit ? "Edit monthly limit" : "Set limit"}</button>
+        </div>
       </div>
       <div class="surface-card overview-card">
         <div class="section-heading"><div><h2>Spending this month</h2><p>${new Date().toLocaleDateString(undefined, { month: "long", year: "numeric" })}</p></div></div>
         ${overviewCategories || emptyState("A fresh start", "Your spending categories will show up here as you add expenses.")}
         ${categories.length > 4 ? `<button class="text-action" type="button" data-tab="reports">See full report</button>` : ""}
       </div>
-      <div class="surface-card overview-card">
-        <div class="section-heading"><div><h2>Recurring items</h2><p>Monthly expenses and income</p></div>
-          <button id="new-recurring" class="icon-button" type="button" aria-label="Add recurring item"${activeAccounts.length ? "" : " disabled"}>${ICONS.plus}</button></div>
-        ${state.recurring.length ? state.recurring.map((rule) => `<div class="category-item"><span class="item-copy"><b>${escapeHtml(rule.note || (rule.type === "out" ? rule.cat : "Income"))}</b><small>${escapeHtml(rule.active === false ? "Paused" : `Every month on day ${rule.day}`)} · ${escapeHtml(accountName(rule.acc))}</small></span><b>${escapeHtml(formatMoney(rule.amt, state.accounts.find((account) => account.id === rule.acc)?.currency || "PKR"))}</b><button class="secondary" type="button" data-recurring="${escapeHtml(rule.id)}">${rule.active === false ? "Resume" : "Pause"}</button><button class="delete-entry" type="button" data-recurring-delete="${escapeHtml(rule.id)}" aria-label="Delete recurring item">Delete</button></div>`).join("") : emptyState("No recurring items", "Add a monthly expense or income to create entries automatically.")}
-        <small>Kharcha creates one entry per scheduled month when you open the app online. You can edit or delete generated entries in Activity.</small>
-      </div>
-    </section>
-    <section class="dashboard-section wide">
-      <details class="surface-card disclosure">
-        <summary>Data, privacy & account</summary>
-        <div class="disclosure-content">
-          <button id="display-currency" class="secondary" type="button">Display currency: ${escapeHtml(state.displayCurrency)}</button>
-          <button id="privacy-lock-settings" class="secondary" type="button">Privacy lock: ${privacyLock.getIdleMinutes() ? `after ${privacyLock.getIdleMinutes()} minutes idle` : "off"}</button>
-          <small>Locks when Kharcha is in the background or after inactivity. Unlock with your account sign-in method.</small>
-          <div class="grid"><button id="export" class="secondary" type="button">Export backup</button>
-            <button id="import" class="secondary" type="button">Restore backup</button></div>
-          <button id="drive-backup" class="secondary" type="button">${import.meta.env.VITE_GOOGLE_CLIENT_ID ? "Back up to Google Drive" : "Google Drive backup · setup needed"}</button>
-          <small>Drive backup is manual. It requests access only to files created or opened by Kharcha; no Drive access token is saved.</small>
-          <button id="analytics-toggle" class="secondary" type="button">${analyticsEnabled() ? "Disable" : "Enable"} analytics</button>
-          <button id="error-monitoring-toggle" class="secondary" type="button" ${import.meta.env.VITE_SENTRY_DSN ? "" : "disabled"}>
-            ${import.meta.env.VITE_SENTRY_DSN
-              ? `${localStorage.getItem(ERROR_CONSENT_KEY) === "true" ? "Disable" : "Enable"} error reporting`
-              : "Error reporting is not configured"}
-          </button>
-          <small>Analytics and error reporting stay off until enabled. Account data is in Firebase; a Drive copy is created only when you request one.</small>
-          ${activeUser && !activeUser.emailVerified ? `<p class="warning" role="status">Verify your email to help secure account recovery.
-            <button id="verify-email" class="secondary" type="button">Resend verification</button></p>` : ""}
-          <button id="logout" class="secondary" type="button">Sign out</button>
-        </div>
-      </details>
     </section>
   </div>`;
   return html;
@@ -560,19 +1018,26 @@ function renderReports() {
   const missingExpenseRates = tx.some((entry) => entry.type === "out" && entry.date?.startsWith(reportMonth)
     && convertAmount(entry.amt, state.accounts.find((account) => account.id === entry.acc)?.currency || "PKR") === null);
   const noExpenses = !spent;
+  const latestRateDate = Object.values(fxRateDates).map((rate) => rate.date).sort().at(-1);
+  const usingCachedRates = Object.values(fxRateDates).some((rate) => rate.stale);
+  const rateTitle = latestRateDate
+    ? `Refresh exchange rates. Reference rates as of ${latestRateDate}${usingCachedRates ? ", using saved rates while offline" : ""}`
+    : "Refresh exchange rates";
   return `<section class="surface-card report-card">
     <div class="report-controls">
-      <button id="previous-month" class="icon-button" type="button" aria-label="Previous month">‹</button>
+      <button id="previous-month" class="icon-button" type="button" aria-label="Previous month">${ICONS.chevronLeft}</button>
       <b>${escapeHtml(monthLabel)}</b>
-      <button id="next-month" class="icon-button" type="button" aria-label="Next month">›</button>
+      <button id="next-month" class="icon-button" type="button" aria-label="Next month">${ICONS.chevronRight}</button>
     </div>
     <div class="report-total"><span class="eyebrow">TOTAL SPENT · ${escapeHtml(state.displayCurrency)}</span><strong>${formatMoney(spent, state.displayCurrency)}</strong>
       <small>Converted at the latest available reference rates; each transaction keeps its original currency.</small>
       ${totalBudget !== null && totalBudget ? `<small>Category budgets total ${formatMoney(totalBudget, state.displayCurrency)}</small>` : totalBudget === null ? "<small>Budget conversion is unavailable.</small>" : "<small>Set category budgets to plan your month.</small>"}
       ${missingExpenseRates ? "<small class='warning'>Some spending is omitted because its currency rate is unavailable.</small>" : ""}
     </div>
-    <button id="download-monthly-report" class="secondary" type="button">Download monthly report (CSV)</button>
-    <button id="refresh-rates" class="icon-button refresh-rates" type="button" aria-label="Refresh exchange rates" title="Refresh exchange rates"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 18 6l2 2M4 16l2 2a7 7 0 0 0 12.4-3"/></svg></button>
+    <div class="report-actions">
+      <button id="download-monthly-report" class="secondary" type="button">Download monthly report (CSV)</button>
+      <button id="refresh-rates" class="icon-button refresh-rates refresh-rates--report" type="button" aria-label="Refresh exchange rates" title="${escapeHtml(rateTitle)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 10"/><path d="M3 4v6h6"/><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 14"/><path d="M21 20v-6h-6"/></svg><span>Refresh rates</span></button>
+    </div>
     <h2 class="section-title">By category</h2>
     ${noExpenses ? emptyState("No spending yet", "Add expenses to see your monthly category breakdown.") : ""}
     ${reportCategories.map(([category, amount]) => {
@@ -588,13 +1053,29 @@ function renderReports() {
 }
 
 function render() {
-  document.dispatchEvent(new CustomEvent("kharcha:set-tab", { detail: tab }));
-  document.querySelectorAll("[data-tab]").forEach((button) =>
-    button.setAttribute("aria-current", String(button.dataset.tab === tab)));
+  document.dispatchEvent(new CustomEvent("kharcha:set-tab", { detail: settingsView ? null : tab }));
+  document.querySelectorAll("#tab-bar-fallback [data-tab]").forEach((button) => {
+    if (!settingsView && button.dataset.tab === tab) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
   $("#view").setAttribute("aria-busy", String(settingsWriteActive));
   $("#add").disabled = state.accounts.every((account) => account.archived);
-  if (tab === "home") {
+  const activeAccountCount = state.accounts.filter((account) => !account.archived).length;
+  const transferAction = document.querySelector('#add-menu [data-entry-type="move"]');
+  if (transferAction) {
+    transferAction.disabled = activeAccountCount < 2;
+    transferAction.title = activeAccountCount < 2 ? "Add another active account to transfer money" : "Transfer between accounts";
+  }
+  if (settingsView) {
+    pendingHeroAnimation = null;
+    $("#view-content").innerHTML = renderSettings();
+  } else if (tab === "home") {
     $("#view-content").innerHTML = `${pageHeader("Overview", "Your money at a glance.")}${renderHome()}`;
+    if (pendingHeroAnimation) {
+      const [fromAmount, toAmount] = pendingHeroAnimation;
+      pendingHeroAnimation = null;
+      animateHeroBalance(fromAmount, toAmount);
+    }
   } else if (tab === "history") {
     const normalizedQuery = historyQuery.trim().toLocaleLowerCase();
     const filtered = tx.filter((entry) => {
@@ -612,6 +1093,9 @@ function render() {
         <select id="history-account" aria-label="Filter by account">${options([["all", "All accounts"], ...state.accounts.map((account) => [account.id, account.name])], historyAccount)}</select>
       <button id="apply-history-filters" class="secondary" type="button">Apply filters</button></div>
       ${entries ? `<div class="entry-list">${entries}</div>` : emptyState("No matching activity", "Try another search or filter, or add your first entry.")}</section>`;
+    $("#history-search").addEventListener("input", (event) => { historyQuery = event.currentTarget.value; });
+    $("#history-type").addEventListener("change", (event) => { historyType = event.currentTarget.value; });
+    $("#history-account").addEventListener("change", (event) => { historyAccount = event.currentTarget.value; });
   } else if (tab === "loans") {
     const loans = openLoans().map(([person, amount, currency]) =>
       `<article class="loan-item"><span class="loan-avatar" aria-hidden="true">${escapeHtml(person.trim().charAt(0).toUpperCase())}</span>
@@ -628,11 +1112,12 @@ function render() {
 
 document.addEventListener("kharcha:tab", (event) => {
   if (!["home", "history", "loans", "reports"].includes(event.detail)) return;
+  settingsView = false;
   tab = event.detail;
   render();
 });
 
-function addEntry(type = "out", existing = null) {
+function addEntry(type = "out", existing = null, origin = null) {
   const accounts = state.accounts.filter((account) => !account.archived
     || account.id === existing?.acc || account.id === existing?.to)
     .map((account) => [account.id, account.name]);
@@ -640,15 +1125,16 @@ function addEntry(type = "out", existing = null) {
     notify("Add an account before recording an entry.", "error");
     return;
   }
-  ask(existing ? "Edit entry" : "Add entry", `<label><small>Type</small><select name="type">${options(Object.entries(ENTRY_TYPES).map(([key, value]) => [key, value[0]]), existing?.type || type)}</select></label>
+  const typeLabel = ENTRY_TYPES[type]?.[0] || "entry";
+  ask(existing ? "Edit entry" : `Add ${typeLabel.toLowerCase()}`, `<label><small>Type</small><select name="type">${options(Object.entries(ENTRY_TYPES).map(([key, value]) => [key, value[0]]), existing?.type || type)}</select></label>
     <label><small>Amount</small><input name="amount" type="number" inputmode="decimal" min="0.00000001" max="1000000000000" step="0.00000001" placeholder="Amount" value="${existing ? escapeHtml(existing.amt) : ""}" required></label>
     <label><small>Account</small><select name="account">${options(accounts, existing?.acc || accounts[0][0])}</select></label>
     <label id="to-account"><small>To account</small><select name="to">${options(accounts, existing?.to || accounts[1]?.[0] || accounts[0][0])}</select></label>
-    <p id="preview" aria-live="polite"></p>
     <label><small>Category</small><select name="category">${options(CATEGORY_NAMES.map((category) => [category, category]), existing?.cat)}</select></label>
-    <input name="person" maxlength="80" placeholder="Person’s name" value="${escapeHtml(existing?.person || "")}">
-    <input name="note" maxlength="200" placeholder="Note (optional)" value="${escapeHtml(existing?.note || "")}">
-    <label><small>Date</small><input name="date" type="date" value="${escapeHtml(existing?.date || today())}" required></label>`, async (values) => {
+    <label class="entry-person"><small>Person</small><input name="person" maxlength="80" placeholder="Who is this for?" value="${escapeHtml(existing?.person || "")}"></label>
+    <label class="entry-date"><small>Date</small><input name="date" type="date" value="${escapeHtml(existing?.date || today())}" required></label>
+    <p id="preview" aria-live="polite"></p>
+    <label class="entry-note"><small>Note <span>(optional)</span></small><input name="note" maxlength="200" placeholder="Add a note" value="${escapeHtml(existing?.note || "")}"></label>`, async (values) => {
       const entry = {
         id: existing?.id || crypto.randomUUID(), type: values.type, amt: Number(values.amount),
         acc: values.account, date: values.date, note: values.note.trim(),
@@ -672,15 +1158,17 @@ function addEntry(type = "out", existing = null) {
       const error = validateEntry(entry);
       if (error) throw new Error(error);
       await saveEntry(entry);
-    });
+    }, { origin, className: "entry-form" });
 
   const form = $("#dlg form");
   const sync = () => {
     const loan = ["lend", "getback", "borrow", "payback"].includes(form.type.value);
+    form.type.closest("label").hidden = !existing;
     $("#to-account").hidden = form.type.value !== "move";
-    form.category.hidden = form.type.value !== "out";
-    form.person.hidden = !loan;
+    form.category.closest("label").hidden = form.type.value !== "out";
+    form.person.closest("label").hidden = !loan;
     form.person.required = loan;
+    form.date.closest("label").classList.toggle("is-full", form.type.value === "in");
     form.amount.placeholder = `Amount (${state.accounts.find((account) => account.id === form.account.value)?.currency || "PKR"})`;
     form.to.setCustomValidity(form.type.value === "move" && form.to.value === form.account.value
       ? "Choose a different account" : "");
@@ -708,10 +1196,14 @@ function addEntry(type = "out", existing = null) {
         }
       }
       if (run !== previewRun || !form.isConnected) return;
-      const insufficient = balance(from) - amount < 0;
+      const previousAmount = existing?.type === "move" && existing.acc === from.id ? existing.amt : 0;
+      const previousReceived = existing?.type === "move" && existing.to === to.id ? (existing.toAmt ?? existing.amt) : 0;
+      const nextSourceBalance = balance(from) + previousAmount - amount;
+      const nextTargetBalance = balance(to) - previousReceived + (received ?? 0);
+      const insufficient = nextSourceBalance < 0;
       $("#preview").innerHTML = `<small>After this transfer</small><br>${escapeHtml(from.name)}:
-        <b class="${insufficient ? "out" : ""}">${escapeHtml(formatMoney(balance(from) - amount, sourceCurrency))}</b><br>
-        ${escapeHtml(to.name)}: <b>${received === null ? "Rate unavailable" : escapeHtml(formatMoney(balance(to) + received, targetCurrency))}</b>
+        <b class="${insufficient ? "out" : ""}">${escapeHtml(formatMoney(nextSourceBalance, sourceCurrency))}</b><br>
+        ${escapeHtml(to.name)}: <b>${received === null ? "Rate unavailable" : escapeHtml(formatMoney(nextTargetBalance, targetCurrency))}</b>
         ${sourceCurrency !== targetCurrency ? `<br><small>Uses the latest available reference rate.</small>` : ""}
         ${insufficient ? `<br><span class="out">${escapeHtml(from.name)} may not have enough.</span>` : ""}`;
     } else $("#preview").textContent = "";
@@ -723,7 +1215,7 @@ function addEntry(type = "out", existing = null) {
 
 async function setAnalyticsConsent(enabled, announce = true) {
   if (enabled) {
-    localStorage.setItem(ANALYTICS_CONSENT_KEY, "true");
+    if (!writePreference(ANALYTICS_CONSENT_KEY, "true")) throw new Error("Browser storage is unavailable, so analytics consent could not be saved.");
     try {
       const { getAnalytics, isSupported, logEvent } = await import("firebase/analytics");
       if (await isSupported()) {
@@ -735,7 +1227,7 @@ async function setAnalyticsConsent(enabled, announce = true) {
     }
     if (announce) notify("Analytics enabled on this device.", "success");
   } else {
-    localStorage.removeItem(ANALYTICS_CONSENT_KEY);
+    clearPreference(ANALYTICS_CONSENT_KEY);
     if (analytics) {
       const { setAnalyticsCollectionEnabled } = await import("firebase/analytics");
       setAnalyticsCollectionEnabled(analytics, false);
@@ -752,7 +1244,7 @@ async function setErrorMonitoringConsent(enabled) {
     return;
   }
   if (enabled) {
-    localStorage.setItem(ERROR_CONSENT_KEY, "true");
+    if (!writePreference(ERROR_CONSENT_KEY, "true")) throw new Error("Browser storage is unavailable, so error reporting consent could not be saved.");
     try {
       sentrySdk = await import("@sentry/browser");
       sentrySdk.init({
@@ -769,13 +1261,13 @@ async function setErrorMonitoringConsent(enabled) {
       });
       notify("Error reporting enabled on this device.", "success");
     } catch (error) {
-      localStorage.removeItem(ERROR_CONSENT_KEY);
+      clearPreference(ERROR_CONSENT_KEY);
       sentrySdk = null;
       notify("Could not enable error reporting.", "error");
       console.error("Error monitoring initialization failed", error);
     }
   } else {
-    localStorage.removeItem(ERROR_CONSENT_KEY);
+    clearPreference(ERROR_CONSENT_KEY);
     if (sentrySdk) {
       await sentrySdk.close(2000);
       sentrySdk = null;
@@ -868,7 +1360,7 @@ function showSignIn() {
         <label>Password<input name="password" type="password" autocomplete="current-password" placeholder="At least 6 characters" minlength="6" required></label>
         <button class="primary" type="submit" name="mode" value="login">Sign in</button>
         <button class="secondary" type="submit" name="mode" value="new">Create an account</button>
-        <button class="secondary" type="button" id="google-signin">Continue with Google</button>
+        <button class="secondary" type="button" id="google-signin">${ICONS.google}<span>Continue with Google</span></button>
         <button class="text-action" type="button" id="reset-password">Forgot password?</button>
         <p id="message" role="status" aria-live="polite"></p>
       </form>
@@ -910,21 +1402,49 @@ document.addEventListener("click", async (event) => {
   if (!button) return;
   if (button.dataset.tab) {
     tab = button.dataset.tab;
-    if (!$("#add").disabled) render();
+    settingsView = false;
+    render();
+  }
+  if (button.id === "open-settings") {
+    settingsView = true;
+    render();
+    $("#view-content .page-heading")?.focus({ preventScroll: true });
+  }
+  if (button.id === "settings-back") {
+    settingsView = false;
+    render();
+    $("#open-settings")?.focus({ preventScroll: true });
+  }
+  if (button.id === "open-tutorial") openTutorial();
+  if (button.id === "tutorial-previous" && tutorialStep > 0) {
+    tutorialStep -= 1;
+    updateTutorial();
+  }
+  if (button.id === "tutorial-next") {
+    if (tutorialStep >= TUTORIAL_STEPS.length - 1) $("#dlg").close();
+    else {
+      tutorialStep += 1;
+      updateTutorial();
+    }
   }
   if (button.id === "add") setAddMenuOpen(button.getAttribute("aria-expanded") !== "true");
   if (button.dataset.entryType) {
+    const origin = button.getBoundingClientRect();
     setAddMenuOpen(false);
-    addEntry(button.dataset.entryType);
+    addEntry(button.dataset.entryType, null, origin);
   }
   if (button.id === "new-recurring") {
     const accounts = state.accounts.filter((account) => !account.archived);
+    if (state.recurring.length >= 100) {
+      notify("You can have up to 100 recurring items. Delete one before adding another.", "error");
+      return;
+    }
     if (accounts.length) ask("Monthly recurring item", `<label><small>Type</small><select name="type">${options([["out", "Expense"], ["in", "Income"]], "out")}</select></label>
-      <input name="amount" type="number" inputmode="decimal" min="0.00000001" max="1000000000000" step="0.00000001" placeholder="Amount" required>
-      <label><small>Account (${escapeHtml(accounts[0].currency || "PKR")})</small><select name="account">${options(accounts.map((account) => [account.id, account.name]), accounts[0].id)}</select></label>
+      <label><small>Amount (${escapeHtml(accounts[0].currency || "PKR")})</small><input name="amount" type="number" inputmode="decimal" min="0.00000001" max="1000000000000" step="0.00000001" placeholder="Amount" required></label>
+      <label><small>Account</small><select name="account">${options(accounts.map((account) => [account.id, account.name]), accounts[0].id)}</select></label>
       <label><small>Day of month (1–28)</small><input name="day" type="number" min="1" max="28" value="1" required></label>
-      <label><small>Category, for expense</small><select name="category">${options(CATEGORY_NAMES.map((category) => [category, category]), CATEGORY_NAMES[0])}</select></label>
-      <input name="note" maxlength="200" placeholder="Name (e.g. rent, salary)" required>`, async (values) => {
+      <label class="recurring-category"><small>Expense category</small><select name="category">${options(CATEGORY_NAMES.map((category) => [category, category]), CATEGORY_NAMES[0])}</select></label>
+      <label><small>Name</small><input name="note" maxlength="200" placeholder="e.g. rent, salary" required></label>`, async (values) => {
       const rule = { id: crypto.randomUUID(), type: values.type, amt: Number(values.amount), acc: values.account,
         day: Number(values.day), nextMonth: today().slice(0, 7), note: values.note.trim(), active: true,
         ...(values.type === "out" ? { cat: values.category } : {}) };
@@ -934,8 +1454,23 @@ document.addEventListener("click", async (event) => {
         rule.nextMonth = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
       }
       if (!Number.isFinite(rule.amt) || rule.amt <= 0) throw new Error("Enter an amount greater than zero.");
+      if (!Number.isInteger(rule.day) || rule.day < 1 || rule.day > 28) throw new Error("Choose a day from 1 to 28.");
+      if (!rule.note) throw new Error("Enter a name for this recurring item.");
       await saveSettings({ ...state, recurring: [...state.recurring, rule] });
     });
+    const recurringForm = $("#dlg form");
+    const recurringType = recurringForm?.elements.type;
+    const recurringAccount = recurringForm?.elements.account;
+    const recurringCategory = recurringForm?.querySelector(".recurring-category");
+    const recurringAmountLabel = recurringForm?.querySelector('input[name="amount"]')?.closest("label")?.querySelector("small");
+    const syncRecurringFields = () => {
+      if (recurringCategory) recurringCategory.hidden = recurringType.value !== "out";
+      const account = state.accounts.find((item) => item.id === recurringAccount.value);
+      if (account && recurringAmountLabel) recurringAmountLabel.textContent = `Amount (${account.currency || "PKR"})`;
+    };
+    recurringType?.addEventListener("change", syncRecurringFields);
+    recurringAccount?.addEventListener("change", syncRecurringFields);
+    syncRecurringFields();
   }
   if (button.id === "retry-load") window.location.reload();
   if (button.id === "apply-history-filters") {
@@ -965,38 +1500,82 @@ document.addEventListener("click", async (event) => {
       render();
       notify(Number(values.minutes) ? "Privacy lock updated." : "Privacy lock turned off.", "success");
     });
-  if (["limit", "hero-limit"].includes(button.id)) ask("Monthly spending limit",
-    `<small>Amount in ${escapeHtml(state.displayCurrency)}. 0 turns it off.</small><input name="limit" type="number" min="0" max="1000000000000" step="0.01" value="${convertAmount(state.limit, state.limitCurrency || "PKR") ?? 0}" placeholder="0 to turn off" required>`,
+  if (button.id === "hero-limit") {
+    const convertedLimit = convertAmount(state.limit, state.limitCurrency || "PKR");
+    const limitInputCurrency = convertedLimit === null ? (state.limitCurrency || "PKR") : state.displayCurrency;
+    const prefillLimit = state.limit > 0 ? (convertedLimit ?? state.limit) : "";
+    ask("Monthly spending limit",
+    `<label><small>Amount in ${escapeHtml(limitInputCurrency)}. Leave blank or 0 to turn off.</small><input name="limit" type="number" inputmode="decimal" min="0" max="1000000000000" step="0.00000001" value="${prefillLimit}" placeholder="0"></label>`,
     async (values) => {
-      const limit = Number(values.limit);
+      const raw = String(values.limit ?? "").trim();
+      const limit = raw === "" ? 0 : Number(raw);
       if (!Number.isFinite(limit) || limit < 0) throw new Error("Enter a non-negative limit.");
-      await saveSettings({ ...state, limit, limitCurrency: state.displayCurrency });
+      await saveSettings({ ...state, limit, limitCurrency: limitInputCurrency });
     });
-  if (["new-account", "new-account-card", "first-account"].includes(button.id)) ask("New account",
-    `<input name="name" maxlength="60" placeholder="Account name" required>
+  }
+  if (["new-account", "first-account"].includes(button.id)) {
+    ask("New account",
+    `<label><small>Search Pakistani banks &amp; wallets</small><input id="bank-search" type="search" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bank-search-results" placeholder="Search Pakistani banks & wallets"></label>
+     <ul id="bank-search-results" class="bank-search-results" role="listbox" aria-label="Pakistani banks and wallets" hidden></ul>
+     <button id="account-name-mode" class="text-action" type="button">Use a custom account name</button>
+     <label><small id="account-name-label">Selected bank or wallet</small><input id="account-name" name="name" maxlength="60" placeholder="Select a Pakistani bank or wallet" required readonly></label>
      <label><small>Currency code</small><input name="currency" maxlength="5" pattern="[A-Za-z0-9]{3,5}" value="PKR" required></label>
-     <label><small>Starting balance</small><input name="balance" type="number" min="-1000000000000" max="1000000000000" step="0.01" value="0" required></label>`,
+     <label><small>Starting balance</small><input name="balance" type="number" inputmode="decimal" min="-1000000000000" max="1000000000000" step="0.00000001" value="" placeholder="0"></label>`,
     async (values) => {
       const name = values.name.trim();
-      if (!name || state.accounts.length >= MAX_ACCOUNTS) {
-        throw new Error(`Account name is required (maximum ${MAX_ACCOUNTS} accounts).`);
-      }
+      if (!name) throw new Error("Choose a bank or wallet, or enter a custom account name.");
+      if (state.accounts.length >= MAX_ACCOUNTS) throw new Error(`You can add up to ${MAX_ACCOUNTS} accounts.`);
       const currency = values.currency.trim().toUpperCase();
       if (!/^[A-Z0-9]{3,5}$/.test(currency)) throw new Error("Enter a three to five character currency code.");
-      await saveSettings({ ...state, accounts: [...state.accounts, { id: crypto.randomUUID(), name, currency, start: Number(values.balance) || 0 }] });
+      const rawBalance = String(values.balance ?? "").trim();
+      const start = rawBalance === "" ? 0 : Number(rawBalance);
+      if (!Number.isFinite(start)) throw new Error("Enter a valid starting balance.");
+      await saveSettings({ ...state, accounts: [...state.accounts, { id: crypto.randomUUID(), name, currency, start }] });
     });
+    setupBankDirectorySearch();
+  }
+  if (button.dataset.archiveAccount) {
+    const account = state.accounts.find((item) => item.id === button.dataset.archiveAccount);
+    if (account && !account.archived && window.confirm(`Archive ${account.name}? Its balance and history will be kept, and it will be hidden from new entries.`)) {
+      await runButtonAction(button, "Archiving…", async () => {
+        await saveSettings({
+          ...state,
+          accounts: state.accounts.map((item) => item.id === account.id ? { ...item, archived: true } : item),
+          recurring: state.recurring.map((rule) => rule.acc === account.id ? { ...rule, active: false } : rule),
+        });
+        if ($("#dlg").open) $("#dlg").close();
+      });
+    }
+  }
+  if (button.dataset.deleteAccount) {
+    const account = state.accounts.find((item) => item.id === button.dataset.deleteAccount);
+    const hasHistory = account && tx.some((entry) => entry.acc === account.id || entry.to === account.id);
+    if (account && !hasHistory && Math.abs(balance(account)) < 0.000001
+      && window.confirm(`Permanently delete ${account.name}? This empty account has no transactions and cannot be restored.`)) {
+      await runButtonAction(button, "Deleting…", async () => {
+        await saveSettings({ ...state, accounts: state.accounts.filter((item) => item.id !== account.id) });
+        if ($("#dlg").open) $("#dlg").close();
+      });
+    }
+  }
   if (button.dataset.account) {
     const account = state.accounts.find((item) => item.id === button.dataset.account);
     if (account) {
       const accountHasEntries = tx.some((entry) => entry.acc === account.id || entry.to === account.id);
+      const canDelete = !accountHasEntries && Math.abs(balance(account)) < 0.000001;
+      const canArchive = !account.archived;
       const currencyLocked = accountHasEntries || account.start !== 0;
       ask(`Manage ${account.name}`, `<label><small>Account name</small><input name="name" maxlength="60" value="${escapeHtml(account.name)}" required></label>
       <label><small>Currency code${currencyLocked ? " (locked after money is recorded)" : ""}</small><input name="currency" maxlength="5" pattern="[A-Za-z0-9]{3,5}" value="${escapeHtml(account.currency || "PKR")}" ${currencyLocked ? "disabled" : "required"}></label>
       <label><small>Money in it right now (${escapeHtml(account.currency || "PKR")})</small>
-      <input name="balance" type="number" min="-1000000000000" max="1000000000000" step="0.01" value="${balance(account)}" required></label>
-      <label><small>Account status</small><select name="archived"><option value="false"${account.archived ? "" : " selected"}>Active</option><option value="true"${account.archived ? " selected" : ""}>Archived (hidden from new entries)</option></select></label>`,
+      <input name="balance" type="number" inputmode="decimal" min="-1000000000000" max="1000000000000" step="any" value="${balance(account) === 0 ? "" : balance(account)}" placeholder="0"></label>
+      <label><small>Account status</small><select name="archived"><option value="false"${account.archived ? "" : " selected"}>Active</option><option value="true"${account.archived ? " selected" : ""}>Archived (hidden from new entries)</option></select></label>
+      <small>${accountHasEntries ? "This account has history. Archive it to keep old entries and balances intact." : Math.abs(balance(account)) >= 0.000001 ? "This account still has a balance. Archive it to keep that amount in your total." : "This account is empty and has no transactions, so you can permanently delete it."}</small>
+      ${canArchive ? `<button class="secondary" type="button" data-archive-account="${escapeHtml(account.id)}">Archive account</button>` : ""}
+      ${canDelete ? `<button class="danger-button" type="button" data-delete-account="${escapeHtml(account.id)}">Delete empty account</button>` : ""}`,
     async (values) => {
-      const amount = Number(values.balance);
+      const rawBalance = String(values.balance ?? "").trim();
+      const amount = rawBalance === "" ? 0 : Number(rawBalance);
       if (!values.name.trim()) throw new Error("Account name is required.");
       if (!Number.isFinite(amount)) throw new Error("Enter a valid balance.");
       const currency = currencyLocked ? account.currency || "PKR" : values.currency.trim().toUpperCase();
@@ -1007,6 +1586,9 @@ document.addEventListener("click", async (event) => {
         accounts: state.accounts.map((item) => item.id === account.id
           ? { ...item, currency, name: values.name.trim(), archived: values.archived === "true", start: amount - moved }
           : item),
+        recurring: values.archived === "true"
+          ? state.recurring.map((rule) => rule.acc === account.id ? { ...rule, active: false } : rule)
+          : state.recurring,
       });
     });
     }
@@ -1021,6 +1603,8 @@ document.addEventListener("click", async (event) => {
     await runButtonAction(button, "Updating schedule…", () => saveSettings({ ...state, recurring }));
   }
   if (button.dataset.recurringDelete) {
+    const rule = state.recurring.find((item) => item.id === button.dataset.recurringDelete);
+    if (!rule || !window.confirm(`Delete the recurring item “${rule.note || rule.cat || "Monthly item"}”? Past entries will stay in your history.`)) return;
     await runButtonAction(button, "Removing schedule…", () => saveSettings({
       ...state, recurring: state.recurring.filter((rule) => rule.id !== button.dataset.recurringDelete),
     }));
@@ -1028,24 +1612,32 @@ document.addEventListener("click", async (event) => {
   if (button.dataset.delete) {
     if (button.dataset.confirmed) {
       await runButtonAction(button, "Deleting…", async () => {
-        try { await removeEntry(button.dataset.delete); }
-        catch { throw new Error("Could not delete the entry. Check your connection and try again."); }
+        await removeEntry(button.dataset.delete);
       });
     } else {
       button.dataset.confirmed = "true";
-      button.textContent = "Tap again";
-      button.className = "out";
+      button.textContent = "Tap again to delete";
+      button.classList.add("is-confirming");
     }
   }
   if (button.dataset.budget) {
     const category = button.dataset.budget;
     const oldAmount = Number(state.budgets[category]) || 0;
+    const budgetCurrency = state.budgetsCurrency || "PKR";
+    const convertedOldAmount = convertAmount(oldAmount, budgetCurrency);
+    const prefillBudget = oldAmount > 0 ? (convertedOldAmount ?? "") : "";
     ask(`${category} monthly budget`,
-      `<small>Budget in ${escapeHtml(state.displayCurrency)}. Enter 0 to remove it.</small><input name="amount" type="number" min="0" max="1000000000000" step="0.01" value="${convertAmount(oldAmount, state.budgetsCurrency || "PKR") ?? ""}" placeholder="0 to remove budget" required>`,
+      `<label><small>Budget in ${escapeHtml(state.displayCurrency)}. Leave blank or 0 to remove it.</small><input name="amount" type="number" inputmode="decimal" min="0" max="1000000000000" step="0.00000001" value="${prefillBudget}" placeholder="0"></label>`,
       async (values) => {
-        const amount = Number(values.amount);
+        const raw = String(values.amount ?? "").trim();
+        const amount = raw === "" ? 0 : Number(raw);
         if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a non-negative amount.");
-        const budgets = { ...state.budgets };
+        const budgets = {};
+        for (const [name, existingAmount] of Object.entries(state.budgets)) {
+          const converted = convertAmount(Number(existingAmount) || 0, budgetCurrency);
+          if (converted === null) throw new Error("Could not convert your existing budgets. Refresh exchange rates and try again; no budgets were changed.");
+          budgets[name] = converted;
+        }
         if (amount === 0) delete budgets[category];
         else budgets[category] = amount;
         await saveSettings({ ...state, budgets, budgetsCurrency: state.displayCurrency });
@@ -1078,7 +1670,7 @@ document.addEventListener("click", async (event) => {
   }
   if (button.id === "error-monitoring-toggle") {
     await runButtonAction(button, "Updating error reporting…", () =>
-      setErrorMonitoringConsent(localStorage.getItem(ERROR_CONSENT_KEY) !== "true"));
+      setErrorMonitoringConsent(readPreference(ERROR_CONSENT_KEY) !== "true"));
   }
   if (button.id === "reset-password") {
     const email = $("#login [name=email]").value.trim();
@@ -1131,6 +1723,14 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+document.addEventListener("input", (event) => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.type !== "number") return;
+  if (/^(-?)0+(\d)/.test(input.value)) {
+    input.value = input.value.replace(/^(-?)0+(\d)/, "$1$2");
+  }
+});
+
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape" || $("#add")?.getAttribute("aria-expanded") !== "true") return;
   setAddMenuOpen(false);
@@ -1143,7 +1743,10 @@ if (!auth) {
   onAuthStateChanged(auth, async (user) => {
     unsubscribe?.();
     unsubscribe = null;
+    resetInitialLoader();
+    resetHeroBalanceAnimation();
     activeUser = user;
+    hasLoadedUserData = false;
     settingsWriteActive = false;
     privacyLock.setUser(user);
     db = null;
@@ -1154,11 +1757,12 @@ if (!auth) {
     fxRates = {};
     fxRateDates = {};
     tab = "home";
+    settingsView = false;
     document.dispatchEvent(new CustomEvent("kharcha:set-tab", { detail: tab }));
     reportMonth = today().slice(0, 7);
     $("#add").disabled = true;
     if ($("#dlg").open && !privacyLock.locked) $("#dlg").close();
-    $(".bottom-dock").hidden = !user;
+    $(".bottom-dock").hidden = true;
     if (!user) {
       showSignIn();
       return;
@@ -1168,7 +1772,10 @@ if (!auth) {
       void prepareGoogleDriveBackup().catch((error) => console.error("Google Drive setup did not load", error));
     }
     $("#view").setAttribute("aria-busy", "true");
-    $("#view-content").innerHTML = loadingState("Loading your accounts and activity…");
+    initialLoadStartedAt = performance.now();
+    if (!$(".loading-wordmark")) {
+      $("#view-content").innerHTML = loadingState();
+    }
     try {
       const [database, repositoryModule] = await Promise.all([
         getDatabase(),
@@ -1178,11 +1785,18 @@ if (!auth) {
       db = database;
       repository = repositoryModule;
       unsubscribe = repository.subscribeToUserData(db, user.uid, loadDocuments, (error) => {
+        if (hasLoadedUserData) {
+          notify("Live updates paused. Your loaded data is still available.", "error", 7000);
+          console.error("Firestore snapshot stopped after data loaded", error);
+          return;
+        }
+        resetInitialLoader();
         $("#view").setAttribute("aria-busy", "false");
         $("#view-content").innerHTML = loadFailure("Could not load your money. Check your connection or account access, then try again.");
         console.error("Firestore snapshot failed", error);
       });
     } catch (error) {
+      resetInitialLoader();
       $("#view").setAttribute("aria-busy", "false");
       $("#view-content").innerHTML = loadFailure("Could not connect to your data. Check your connection, then try again.");
       console.error("Firestore initialization failed", error);
@@ -1197,7 +1811,7 @@ window.addEventListener("online", () => {
 window.addEventListener("offline", () => notify("You are offline. Changes may sync when you reconnect.", "error"));
 if (!navigator.onLine) notify("You are offline. Cached data may be available.", "error");
 if (analyticsEnabled()) void setAnalyticsConsent(true, false);
-if (localStorage.getItem(ERROR_CONSENT_KEY) === "true") void setErrorMonitoringConsent(true);
+if (readPreference(ERROR_CONSENT_KEY) === "true") void setErrorMonitoringConsent(true);
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {

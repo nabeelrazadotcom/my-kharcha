@@ -164,8 +164,8 @@ test("light and dark system appearances keep the sign-in flow readable", async (
       gold: getComputedStyle(document.documentElement).getPropertyValue("--gold").trim(),
     }));
     const expected = colorScheme === "dark"
-      ? { accent: "#91abc0", gold: "#b9a988" }
-      : { accent: "#56738d", gold: "#897858" };
+      ? { accent: "#347fff", gold: "#d2b36d" }
+      : { accent: "#2563eb", gold: "#9b7625" };
     expect(palette).toEqual(expected);
   }
 });

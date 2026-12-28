@@ -90,7 +90,7 @@ const FLASH = 0.25
 const SHADE = (80 * 1.35) / 120
 
 /** The pill reaches this far past its tab at each side, and the row this far in from the bar's ends (px). */
-const PILL_OVER = 4
+const PILL_OVER = 2
 const ROW_IN = 8
 /** The bar's canvas keeps room for this much stretch. */
 const STRETCH = 0.18
@@ -491,7 +491,7 @@ function Bar<T extends string>({ items, value, surface, lens, tint, blur, optics
         ref={pill}
         aria-hidden
         data-glass-highlight=""
-        className={`pointer-events-none absolute inset-y-1 w-[var(--tab-bar-pill)] rounded-full bg-black/[0.075] text-[color:var(--tab-bar-accent,#0055b3)] ${glass !== 'liquid' ? 'dark:bg-black/[0.34]' : 'dark:bg-white/[0.12]'} dark:text-[color:var(--tab-bar-accent,#7ac0ff)] ${index < 0 ? 'hidden' : ''}`}
+        className={`tab-selection-glass pointer-events-none absolute inset-y-1 w-[var(--tab-bar-pill)] rounded-full text-[color:var(--tab-bar-accent,#0055b3)] dark:text-[color:var(--tab-bar-accent,#7ac0ff)] ${index < 0 ? 'hidden' : ''}`}
         style={{ insetInlineStart: `calc(${ROW_IN - PILL_OVER}px + ${Math.max(0, index)} * ${column})`, ['--tab-bar-pill' as string]: `calc(${column} + ${2 * PILL_OVER}px)` }}
       />
       {items.map((item) => (

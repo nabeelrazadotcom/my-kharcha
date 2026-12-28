@@ -8,10 +8,12 @@ A privacy-conscious expense tracker with user-scoped Firebase accounts. Keep the
 Owner’s requirements: super easy to use, everything clear, lightweight, easy to update, professional.
 
 - English UI, PKR shown as `Rs`, mobile first (360px wide).
-- Blue graphite and silver UI follows the system light/dark preference; blur stays on the balance card, tab bar, and sheets. The Add button opens an accessible Spent/Transfer/Received fan menu.
+- Blue graphite and silver UI follows the system light/dark preference; blur stays on the balance card, tab bar, sheets, and Add actions. The stationary Add button opens an accessible labeled five-action glass list (Spent, Transfer, Received, Lent, Borrowed); its FAB and actions use the same GlassLayer material as the tab bar. An action grows into its entry dialog from the tapped button. Reduced-motion preferences bypass the dialog morph.
+- Buttons use a shared glass treatment with electric blue as the primary accent and limited gold highlights. The header exposes a replayable tutorial and a separate Settings screen for account management, preferences, data, privacy, and sign-out.
 - Show clear busy and completion feedback for delayed actions, keep saves optimistic where snapshots update the UI, and explain when offline changes are only queued or cannot be saved.
 - New users start with no accounts and create their own. Preserve existing users' accounts when normalizing settings.
 - Features: spending with categories, money received, transfers, lending and borrowing, monthly limit, history, balances, per-account currencies, and a selected display currency.
+- Account creation searches a curated list of Pakistani banks and wallets as the user types. Keep the picker unavailable offline, save the selected brand name exactly, and keep custom names available for accounts such as Binance. The picker has no helper or attribution lines below its search input.
 
 ## 2. Stack
 - Plain HTML, CSS and JavaScript (ES modules), built with Vite.
@@ -64,6 +66,7 @@ Recurring rules are monthly `out` or `in` templates with an account ID, amount, 
 - Only `out` counts toward the monthly spending and limit. Warning at 80%, over at 100%.
 - Loan per person: `lend + payback − getback − borrow`. Positive means they owe the owner.
 - Account IDs never change. Entries point to them. Archive accounts instead of removing history-bearing accounts.
+- An account with linked entries must be archived, not permanently deleted. A zero-balance account with no linked entries may be permanently deleted.
 - Old data must still load. Give new fields a safe default or write a migration.
 
 ## 6. Developer cautions

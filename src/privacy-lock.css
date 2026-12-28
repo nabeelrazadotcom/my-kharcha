@@ -1,10 +1,10 @@
-#dlg[data-privacy-locked]::backdrop {
+#privacy-lock-dialog[data-privacy-locked]::backdrop {
   background: var(--page, #111820);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-#dlg[data-privacy-locked] {
+#privacy-lock-dialog[data-privacy-locked] {
   border-color: var(--line);
 }
 
