@@ -81,15 +81,15 @@ Recurring rules are monthly `out` or `in` templates with an account ID, amount, 
 - Support light and dark mode and safe-area insets.
 
 ## 7. Known limits
-- History renders up to 200 matches at once; Firestore still loads the user's full collection.
-- Restore currently uses a single atomic Firestore batch and therefore has a size ceiling.
+- History renders in chunks of 50 matches with a "Load more" button and a "Clear filters" control; Firestore still loads the user's full collection.
+- Restore chunks writes into Firestore batches of up to 400 operations (no longer constrained to a single 500-op atomic batch, though multi-batch restores are not strictly atomic across chunks).
 - Amounts are JavaScript decimals. Round carefully in new calculations.
 - Currency conversion uses the latest Frankfurter reference rates and caches them on the device. Account currencies are locked after funds or entries exist; cross-currency transfers snapshot the destination amount.
 - Drive backup is a manual upload and needs `VITE_GOOGLE_CLIENT_ID`; it requests only `drive.file` scope. Automatic sync and Drive restore are not implemented.
 - Recurring entries are monthly expense/income only. Generation happens when the app is opened online, so it is not a background scheduler. Paused rules advance past due months when the app is online.
 - Predictive insights use a simple local spending pace estimate; richer predictive insights are not implemented.
   - The privacy lock defaults to five minutes and supports 1/5/15 minutes or off. It locks after the selected idle interval; hiding, closing, or reloading the app does not force a lock, and a reload starts a fresh idle interval while Firebase keeps the signed-in session. Unlock reauthenticates the current Firebase email/password or Google user with that provider. It is a casual-access screen lock, not protection from someone with browser developer tools or access to the signed-in device profile.
-- **5-digit PIN lock**: once enabled, users must enter their PIN to access the app. The PIN is salted and hashed (SHA-256) with a per-user salt, stored in user settings (`pinHash`, `pinSalt`). Verification works offline. Brute-force protection locks after 3 failed attempts with exponential backoff. Recovery requires re-authentication with the underlying Firebase method (Google or Email/Password).
+- **5-digit PIN lock**: once enabled, users must enter their PIN to access the app. New PINs are salted and hashed with PBKDF2-SHA256 (100,000 iterations, salt prefixed with `pbkdf2:100000:`); legacy unprefixed SHA-256 PINs remain verifiable offline. Stored in user settings (`pinHash`, `pinSalt`). Verification works offline. Brute-force protection locks after 3 failed attempts with exponential backoff. Recovery requires re-authentication with the underlying Firebase method (Google or Email/Password). Note that `firestore.rules` still only whitelists the original settings keys — update and publish the rules in the Firebase console if enabling server-side PIN storage.
 - Sign-in supports email/password and Google popup authentication. Google popup sign-in requires the provider enabled in Firebase Authentication and the deployed domain authorized there.
 
 ## 8. Test before every push

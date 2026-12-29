@@ -1,5 +1,6 @@
 const RATE_API = "https://api.frankfurter.dev/v2/rate";
 const CACHE_PREFIX = "kharcha-fx-v1:";
+const REQUEST_TIMEOUT_MS = 8_000;
 const memoryCache = new Map();
 
 export function readCachedExchangeRate(from, to) {
@@ -34,8 +35,13 @@ export async function fetchExchangeRate(from, to) {
   } catch {
     cached = null;
   }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(`${RATE_API}/${encodeURIComponent(base.toLowerCase())}/${encodeURIComponent(quote.toLowerCase())}`);
+    const response = await fetch(
+      `${RATE_API}/${encodeURIComponent(base.toLowerCase())}/${encodeURIComponent(quote.toLowerCase())}`,
+      { signal: controller.signal },
+    );
     if (!response.ok) throw new Error(`Exchange rate request failed (${response.status}).`);
     const result = await response.json();
     if (!Number.isFinite(result.rate) || result.rate <= 0 || typeof result.date !== "string") {
@@ -52,5 +58,7 @@ export async function fetchExchangeRate(from, to) {
   } catch (error) {
     if (cached && Number.isFinite(cached.rate) && cached.rate > 0) return { ...cached, stale: true };
     throw error;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

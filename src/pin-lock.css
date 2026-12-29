@@ -1,130 +1,1197 @@
-.pin-lock-dialog {
-  border: none;
-  background: var(--surface, #1e222b);
-  color: var(--text, #f1f3f5);
-  padding: 2rem;
-  border-radius: 20px;
-  width: min(360px, 92vw);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
-  animation: pinDialogIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+/* Liquid Glass 5-Digit PIN Lock & Setup UI
+   Matches My Kharcha's blue-graphite, silver, electric-blue, and gold system
+   across dark and light color schemes, 360px mobile to desktop. */
+
+#pin-lock-dialog.pin-lock-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  width: 100dvw;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding:
+    max(16px, env(safe-area-inset-top, 0))
+    max(16px, env(safe-area-inset-right, 0))
+    max(16px, env(safe-area-inset-bottom, 0))
+    max(16px, env(safe-area-inset-left, 0));
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink);
+  overflow: hidden;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
-.pin-lock-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(8px);
+#pin-lock-dialog.pin-lock-dialog[open] {
+  display: grid;
+  place-items: center;
 }
 
-@keyframes pinDialogIn {
-  from {
-    opacity: 0;
-    transform: scale(0.95) translateY(10px);
+#pin-lock-dialog.pin-lock-dialog::backdrop {
+  background:
+    radial-gradient(ellipse at 50% 10%, rgb(16 28 44 / 72%), rgb(6 11 18 / 86%));
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  backdrop-filter: blur(28px) saturate(160%);
+  animation: pin-backdrop-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#pin-lock-dialog.pin-lock-dialog.is-closing::backdrop {
+  animation: pin-backdrop-out 0.34s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+/* Fallback when backdrop-filter is unavailable so balances stay private */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  #pin-lock-dialog.pin-lock-dialog::backdrop {
+    background: var(--page, #111820);
   }
-  to {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
 }
 
-.pin-lock-card {
+/* Ambient refractive light layer behind the glass card */
+.pin-ambient {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse at 50% 10%, rgb(16 26 39 / 68%), rgb(7 12 19 / 84%));
+  opacity: 0;
+  animation: pin-ambient-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+#pin-lock-dialog.is-closing .pin-ambient {
+  animation: pin-fade-out 0.3s ease forwards;
+}
+
+.pin-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(68px);
+  will-change: transform;
+  opacity: 0.55;
+}
+
+.pin-orb--blue {
+  width: min(72vw, 420px);
+  height: min(72vw, 420px);
+  top: calc(50% - min(42vw, 260px));
+  left: calc(50% - min(52vw, 310px));
+  background: radial-gradient(circle, rgb(52 127 255 / 58%), transparent 70%);
+  animation: pin-orb-drift-a 16s ease-in-out infinite alternate;
+}
+
+.pin-orb--gold {
+  width: min(64vw, 340px);
+  height: min(64vw, 340px);
+  bottom: calc(50% - min(44vw, 260px));
+  right: calc(50% - min(48vw, 290px));
+  background: radial-gradient(circle, rgb(210 179 109 / 46%), transparent 70%);
+  animation: pin-orb-drift-b 19s ease-in-out infinite alternate;
+}
+
+.pin-orb--teal {
+  width: min(50vw, 280px);
+  height: min(50vw, 280px);
+  top: calc(50% - min(18vw, 110px));
+  right: calc(50% - min(40vw, 220px));
+  background: radial-gradient(circle, rgb(109 196 226 / 34%), transparent 70%);
+  animation: pin-orb-drift-c 14s ease-in-out infinite alternate;
+}
+
+/* Main Liquid Glass Surface */
+.pin-glass-card {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 384px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top, 0) - env(safe-area-inset-bottom, 0));
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  padding: 28px 24px 22px;
+  border-radius: 32px;
+  border: 1px solid rgb(218 232 248 / 22%);
+  background:
+    radial-gradient(ellipse at 16% 0%, rgb(141 187 255 / 18%), transparent 52%),
+    radial-gradient(ellipse at 86% 100%, rgb(210 179 109 / 14%), transparent 50%),
+    linear-gradient(155deg, rgb(255 255 255 / 11%) 0%, rgb(255 255 255 / 2%) 42%, rgb(10 18 28 / 24%) 100%),
+    rgb(22 31 42 / 58%);
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 255 255 / 28%),
+    inset 0 -1px 0 rgb(255 255 255 / 8%),
+    inset 1px 0 0 rgb(255 255 255 / 10%),
+    0 32px 84px rgb(2 8 16 / 62%),
+    0 10px 28px rgb(2 8 16 / 34%);
+  -webkit-backdrop-filter: blur(30px) saturate(185%);
+  backdrop-filter: blur(30px) saturate(185%);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 1rem;
+  animation: pin-card-in 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: center center;
+  will-change: transform, opacity;
 }
 
-.pin-lock-logo {
-  width: 48px;
-  height: 48px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #d4af37, #aa820a);
-  color: #12151c;
-  font-weight: 800;
-  font-size: 1.5rem;
+.pin-glass-card::-webkit-scrollbar {
+  display: none;
+}
+
+/* Pointer-reactive caustic light sheen */
+.pin-glass-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    300px circle at var(--gx, 50%) var(--gy, 12%),
+    rgb(255 255 255 / 13%),
+    rgb(141 187 255 / 6%) 38%,
+    transparent 68%
+  );
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.9;
+  transition: opacity 0.3s ease;
+}
+
+/* Prismatic chromatic glass rim */
+.pin-glass-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    132deg,
+    rgb(255 255 255 / 48%) 0%,
+    rgb(141 187 255 / 26%) 28%,
+    rgb(255 255 255 / 6%) 52%,
+    rgb(210 179 109 / 34%) 78%,
+    rgb(255 255 255 / 28%) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.pin-glass-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+#pin-lock-dialog.is-closing .pin-glass-card {
+  animation: pin-card-out 0.34s cubic-bezier(0.32, 0, 0.2, 1) forwards;
+}
+
+/* Header & animated lock shield badge */
+.pin-header {
   display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 18px;
+}
+
+.pin-badge {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 12px;
+  background:
+    radial-gradient(circle at 28% 16%, rgb(255 244 196 / 45%), transparent 52%),
+    linear-gradient(145deg, rgb(240 207 120 / 28%), rgb(155 118 37 / 18%)),
+    rgb(255 255 255 / 8%);
+  border: 1px solid rgb(240 207 120 / 42%);
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 248 220 / 50%),
+    inset 0 -2px 6px rgb(155 118 37 / 22%),
+    0 12px 30px rgb(210 179 109 / 22%),
+    0 4px 12px rgb(0 0 0 / 24%);
+  color: var(--gold-liquid-2, #f0cf78);
+  transition: transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.28s ease, box-shadow 0.28s ease, color 0.28s ease;
+}
+
+.pin-badge svg {
+  width: 26px;
+  height: 26px;
+  overflow: visible;
+}
+
+.pin-lock-shackle {
+  transform-box: fill-box;
+  transform-origin: 85% 95%;
+  transition: transform 0.42s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.pin-glass-card.is-unlocked .pin-badge {
+  transform: scale(1.08);
+  border-color: rgb(155 189 169 / 75%);
+  color: #b7e4c7;
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 255 255 / 55%),
+    0 14px 36px rgb(116 198 157 / 36%),
+    0 0 0 8px rgb(116 198 157 / 10%);
+}
+
+.pin-glass-card.is-unlocked .pin-lock-shackle {
+  transform: translateY(-2.5px) rotate(-18deg);
+}
+
+.pin-glass-card.is-error .pin-badge {
+  border-color: rgb(223 137 144 / 65%);
+  color: var(--bad);
+  box-shadow:
+    inset 0 1.5px 0 rgb(255 220 225 / 35%),
+    0 12px 28px rgb(223 137 144 / 24%);
+}
+
+.pin-wordmark {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+  color: transparent;
+  background-image: linear-gradient(180deg, var(--gold-liquid-1) 0%, var(--gold-liquid-2) 40%, var(--gold-liquid-3) 82%, var(--gold-liquid-4) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+/* Setup step pill */
+.pin-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  margin-bottom: 10px;
+  border-radius: 999px;
+  border: 1px solid rgb(210 179 109 / 32%);
+  background: rgb(210 179 109 / 12%);
+  color: var(--gold-ink);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.pin-step-track {
+  display: flex;
+  gap: 4px;
+}
+
+.pin-step-seg {
+  width: 16px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 22%);
+  overflow: hidden;
+  transition: background-color 0.28s ease;
+}
+
+.pin-step-seg.is-active {
+  background: linear-gradient(90deg, var(--gold-liquid-1), var(--gold-liquid-3));
+  box-shadow: 0 0 8px rgb(210 179 109 / 45%);
+}
+
+/* Copy block with smooth slide swap */
+.pin-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pin-copy.is-swapping {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.98);
+}
+
+.pin-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.pin-subtitle {
+  margin: 0;
+  max-width: 280px;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* 5-Dot Liquid Orb Rail */
+.pin-dots-shell {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(212, 175, 55, 0.3);
-  margin-bottom: 0.25rem;
+  gap: 14px;
+  padding: 13px 22px;
+  margin: 2px 0 4px;
+  border-radius: 999px;
+  border: 1px solid rgb(210 226 242 / 14%);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 6%), rgb(0 0 0 / 12%));
+  box-shadow:
+    inset 0 2px 6px rgb(0 0 0 / 26%),
+    inset 0 -1px 0 rgb(255 255 255 / 9%);
+  will-change: transform;
 }
 
-.pin-lock-card h2 {
-  font-size: 1.25rem;
-  font-weight: 700;
-  margin: 0;
-}
-
-.pin-lock-card p {
-  font-size: 0.875rem;
-  color: var(--muted, #9ba1a6);
-  margin: 0;
-  line-height: 1.4;
-}
-
-.pin-dots {
-  display: flex;
-  gap: 12px;
-  margin: 0.5rem 0 1rem;
+.pin-dots-shell.is-shaking {
+  animation: pin-shake 0.46s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 .pin-dot {
+  position: relative;
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  border: 2px solid var(--border, rgba(255, 255, 255, 0.2));
-  background: transparent;
-  transition: all 0.2s ease;
+  border: 1.5px solid rgb(210 226 242 / 28%);
+  background: rgb(255 255 255 / 4%);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 35%);
+  transition:
+    transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.26s ease;
 }
 
-.pin-dot.filled {
-  background: #d4af37;
-  border-color: #d4af37;
-  box-shadow: 0 0 8px rgba(212, 175, 55, 0.5);
-  transform: scale(1.1);
+.pin-dot::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  width: 4.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 72%);
+  opacity: 0;
+  transform: scale(0.4);
+  transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.pin-keypad {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  width: 100%;
-  max-width: 260px;
-  margin-top: 0.5rem;
+.pin-dot.is-current {
+  border-color: rgb(141 187 255 / 62%);
+  box-shadow:
+    inset 0 1px 2px rgb(0 0 0 / 25%),
+    0 0 0 4px rgb(52 127 255 / 14%);
+  animation: pin-dot-pulse 1.8s ease-in-out infinite;
 }
 
-.pin-keypad button {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: inherit;
-  font-size: 1.25rem;
-  font-weight: 600;
-  height: 52px;
-  border-radius: 14px;
-  cursor: pointer;
+.pin-dot.is-filled {
+  border-color: rgb(255 244 196 / 72%);
+  background: radial-gradient(circle at 35% 30%, var(--gold-liquid-1) 0%, var(--gold-liquid-2) 45%, var(--gold-liquid-3) 82%, var(--gold-liquid-4) 100%);
+  box-shadow:
+    0 0 14px rgb(210 179 109 / 58%),
+    0 2px 6px rgb(0 0 0 / 28%),
+    inset 0 -1px 2px rgb(107 75 13 / 42%);
+  transform: scale(1.18);
+  animation: pin-dot-pop 0.34s cubic-bezier(0.34, 1.66, 0.64, 1) both;
+}
+
+.pin-dot.is-filled::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.pin-dot.is-error {
+  border-color: rgb(240 164 170 / 90%);
+  background: radial-gradient(circle at 35% 30%, #ffd6da 0%, #df8990 60%, #a94350 100%);
+  box-shadow: 0 0 14px rgb(223 137 144 / 58%);
+  transform: scale(1.08);
+}
+
+.pin-dot.is-success {
+  border-color: rgb(215 245 228 / 92%);
+  background: radial-gradient(circle at 35% 30%, #e4ffef 0%, #7ad6a3 55%, #3e8a62 100%);
+  box-shadow: 0 0 16px rgb(122 214 163 / 65%);
+  animation: pin-dot-wave 0.48s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.pin-dot.is-success:nth-child(2) { animation-delay: 45ms; }
+.pin-dot.is-success:nth-child(3) { animation-delay: 90ms; }
+.pin-dot.is-success:nth-child(4) { animation-delay: 135ms; }
+.pin-dot.is-success:nth-child(5) { animation-delay: 180ms; }
+
+/* Fixed-height feedback zone prevents layout jump */
+.pin-feedback {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s ease, transform 0.1s ease;
+  gap: 8px;
+  min-height: 30px;
+  margin: 4px 0 14px;
+  padding: 0 8px;
+  font-size: 12.5px;
+  font-weight: 580;
+  line-height: 1.3;
+  color: var(--muted);
+  transition: color 0.2s ease, opacity 0.2s ease;
 }
 
-.pin-keypad button:hover {
-  background: rgba(255, 255, 255, 0.12);
+.pin-feedback.is-error {
+  color: var(--bad);
 }
 
-.pin-keypad button:active {
-  transform: scale(0.95);
-  background: rgba(212, 175, 55, 0.2);
-  border-color: #d4af37;
+.pin-feedback.is-success {
+  color: var(--income);
 }
 
-.pin-action-btn {
-  font-size: 0.9rem !important;
-  color: var(--muted, #9ba1a6);
+.pin-feedback.is-busy {
+  color: var(--gold-ink);
 }
 
-.pin-lock-footer {
-  margin-top: 0.5rem;
+.pin-feedback .button-spinner {
+  width: 14px;
+  height: 14px;
+  flex-basis: 14px;
+  border-width: 1.8px;
+}
+
+/* Lockout circular countdown ring */
+.pin-lockout-ring {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  transform: rotate(-90deg);
+}
+
+.pin-lockout-ring circle {
+  fill: none;
+  stroke-width: 2.4;
+}
+
+.pin-lockout-ring .pin-ring-track {
+  stroke: rgb(223 137 144 / 24%);
+}
+
+.pin-lockout-ring .pin-ring-fill {
+  stroke: var(--bad);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.9s linear;
+}
+
+/* Sculpted Liquid Glass Keypad (scoped with ID to beat global button rule) */
+.pin-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
   width: 100%;
+  max-width: 268px;
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+
+.pin-keypad.is-locked {
+  opacity: 0.42;
+  transform: scale(0.985);
+}
+
+#pin-lock-dialog .pin-key {
+  position: relative;
+  overflow: hidden;
+  width: 68px;
+  height: 68px;
+  min-width: 56px;
+  min-height: 56px;
+  justify-self: center;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgb(220 234 248 / 18%);
+  background:
+    radial-gradient(circle at 32% 16%, rgb(255 255 255 / 19%), transparent 46%),
+    linear-gradient(165deg, rgb(255 255 255 / 10%) 0%, rgb(255 255 255 / 2%) 56%, rgb(4 12 22 / 14%) 100%),
+    rgb(168 196 226 / 8%);
+  box-shadow:
+    inset 0 1.2px 0 rgb(255 255 255 / 24%),
+    inset 0 -2px 5px rgb(3 10 18 / 22%),
+    0 8px 20px rgb(2 8 16 / 22%);
+  color: var(--ink);
+  font-size: 25px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  user-select: none;
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(160%);
+  transition:
+    transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.22s ease,
+    color 0.18s ease;
+}
+
+#pin-lock-dialog .pin-key::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 16%;
+  right: 16%;
+  height: 36%;
+  border-radius: 50%;
+  background: linear-gradient(180deg, rgb(255 255 255 / 22%), transparent);
+  pointer-events: none;
+  opacity: 0.72;
+}
+
+@media (hover: hover) {
+  #pin-lock-dialog .pin-key:hover:not(:disabled) {
+    transform: translateY(-1px) scale(1.035);
+    border-color: rgb(225 238 255 / 36%);
+    background:
+      radial-gradient(circle at 32% 16%, rgb(255 255 255 / 26%), transparent 48%),
+      linear-gradient(165deg, rgb(255 255 255 / 14%) 0%, rgb(141 187 255 / 8%) 60%, rgb(4 12 22 / 10%) 100%),
+      rgb(168 196 226 / 13%);
+    box-shadow:
+      inset 0 1.5px 0 rgb(255 255 255 / 34%),
+      inset 0 -2px 5px rgb(3 10 18 / 18%),
+      0 10px 24px rgb(2 8 16 / 28%),
+      0 0 18px rgb(52 127 255 / 12%);
+  }
+}
+
+#pin-lock-dialog .pin-key:active:not(:disabled),
+#pin-lock-dialog .pin-key.is-pressed:not(:disabled) {
+  transform: scale(0.91);
+  border-color: rgb(240 207 120 / 62%);
+  background:
+    radial-gradient(circle at 50% 50%, rgb(240 207 120 / 26%), rgb(141 187 255 / 10%) 55%, transparent 80%),
+    rgb(255 255 255 / 12%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 248 220 / 45%),
+    inset 0 2px 10px rgb(0 0 0 / 16%),
+    0 2px 8px rgb(2 8 16 / 22%),
+    0 0 22px rgb(210 179 109 / 26%);
+  color: var(--gold-liquid-1, #fff4c4);
+  filter: none;
+}
+
+#pin-lock-dialog .pin-key:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Liquid tap ripple */
+.pin-ripple {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgb(255 244 196 / 58%) 0%, rgb(141 187 255 / 24%) 52%, transparent 72%);
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+  animation: pin-ripple-out 0.52s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Ghost action keys (Clear / Backspace) */
+#pin-lock-dialog .pin-key--action {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#pin-lock-dialog .pin-key--action::before {
+  display: none;
+}
+
+#pin-lock-dialog .pin-key--action svg {
+  width: 22px;
+  height: 22px;
+}
+
+@media (hover: hover) {
+  #pin-lock-dialog .pin-key--action:hover:not(:disabled) {
+    transform: scale(1.04);
+    border-color: rgb(220 234 248 / 16%);
+    background: rgb(255 255 255 / 7%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+    color: var(--ink);
+  }
+}
+
+#pin-lock-dialog .pin-key--action:active:not(:disabled),
+#pin-lock-dialog .pin-key--action.is-pressed:not(:disabled) {
+  transform: scale(0.9);
+  border-color: rgb(220 234 248 / 24%);
+  background: rgb(255 255 255 / 12%);
+  box-shadow: none;
+  color: var(--ink);
+}
+
+/* Footer actions */
+.pin-footer {
   display: flex;
+  align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  margin-top: 18px;
+}
+
+.pin-footer-sep {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+#pin-lock-dialog .pin-link-btn {
+  width: auto;
+  min-width: 44px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
+}
+
+#pin-lock-dialog .pin-link-btn:hover:not(:disabled) {
+  color: var(--accent-strong);
+  background: rgb(52 127 255 / 10%);
+  border-color: rgb(141 187 255 / 22%);
+}
+
+#pin-lock-dialog .pin-link-btn--danger:hover:not(:disabled) {
+  color: var(--bad);
+  background: var(--bad-soft);
+  border-color: rgb(223 137 144 / 26%);
+}
+
+/* Recovery Mode */
+.pin-recovery-form {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  margin-top: 10px;
+  text-align: left;
+  animation: pin-panel-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pin-field-label {
+  display: grid;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--muted);
+}
+
+.pin-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pin-password-wrap input {
+  padding-right: 48px;
+  border-radius: 16px;
+  border: 1px solid rgb(210 226 242 / 20%);
+  background: rgb(12 19 28 / 38%);
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / 24%);
+}
+
+.pin-password-wrap input:focus-visible {
+  border-color: rgb(141 187 255 / 72%);
+  outline: 2px solid rgb(52 127 255 / 32%);
+  outline-offset: 0;
+}
+
+#pin-lock-dialog .pin-eye-btn {
+  position: absolute;
+  right: 4px;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+#pin-lock-dialog .pin-eye-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: rgb(255 255 255 / 8%);
+  border: 0;
+}
+
+#pin-lock-dialog .pin-eye-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+.pin-recovery-form .pin-feedback {
+  min-height: 22px;
+  margin: 0;
+  padding: 0;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+#pin-lock-dialog .pin-cta-primary,
+#pin-lock-dialog .pin-cta-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 50px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  font-size: 14.5px;
+  font-weight: 660;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+#pin-lock-dialog .pin-cta-primary {
+  border: 1px solid rgb(141 187 255 / 52%);
+  background:
+    linear-gradient(155deg, rgb(141 187 255 / 32%), rgb(52 127 255 / 26%)),
+    rgb(30 48 76 / 68%);
+  color: #e6f0ff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 32%),
+    0 10px 26px rgb(52 127 255 / 24%);
+}
+
+#pin-lock-dialog .pin-cta-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: rgb(173 207 255 / 72%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 42%),
+    0 12px 30px rgb(52 127 255 / 32%);
+}
+
+#pin-lock-dialog .pin-cta-primary svg,
+#pin-lock-dialog .pin-cta-secondary svg {
+  width: 18px;
+  height: 18px;
+}
+
+#pin-lock-dialog .pin-cta-secondary {
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 6%);
+  color: var(--ink);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 12%);
+}
+
+#pin-lock-dialog .pin-cta-secondary:hover:not(:disabled) {
+  border-color: rgb(141 187 255 / 42%);
+  background: rgb(52 127 255 / 10%);
+}
+
+/* Mode transition wrapper */
+.pin-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  animation: pin-panel-in 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Light Mode — Crisp Pearl Liquid Glass */
+@media (prefers-color-scheme: light) {
+  #pin-lock-dialog.pin-lock-dialog::backdrop {
+    background: radial-gradient(ellipse at 50% 10%, rgb(228 237 248 / 74%), rgb(206 218 232 / 86%));
+  }
+
+  .pin-orb {
+    opacity: 0.42;
+  }
+
+  .pin-ambient {
+    background:
+      radial-gradient(ellipse at 50% 10%, rgb(232 240 248 / 78%), rgb(210 222 234 / 88%));
+  }
+
+  .pin-orb--blue {
+    background: radial-gradient(circle, rgb(37 99 235 / 42%), transparent 70%);
+  }
+
+  .pin-orb--gold {
+    background: radial-gradient(circle, rgb(200 151 43 / 36%), transparent 70%);
+  }
+
+  .pin-orb--teal {
+    background: radial-gradient(circle, rgb(66 165 205 / 32%), transparent 70%);
+  }
+
+  .pin-glass-card {
+    border-color: rgb(255 255 255 / 78%);
+    background:
+      radial-gradient(ellipse at 16% 0%, rgb(37 99 235 / 10%), transparent 52%),
+      radial-gradient(ellipse at 88% 100%, rgb(200 151 43 / 11%), transparent 50%),
+      linear-gradient(155deg, rgb(255 255 255 / 80%) 0%, rgb(242 247 253 / 58%) 55%, rgb(224 234 244 / 68%) 100%);
+    box-shadow:
+      inset 0 1.5px 0 rgb(255 255 255 / 95%),
+      inset 0 -1px 0 rgb(38 62 90 / 8%),
+      0 30px 76px rgb(27 46 70 / 20%),
+      0 10px 24px rgb(27 46 70 / 10%);
+  }
+
+  .pin-glass-card::before {
+    background: radial-gradient(
+      300px circle at var(--gx, 50%) var(--gy, 12%),
+      rgb(255 255 255 / 55%),
+      rgb(37 99 235 / 5%) 40%,
+      transparent 70%
+    );
+  }
+
+  .pin-glass-card::after {
+    background: linear-gradient(
+      132deg,
+      rgb(255 255 255 / 92%) 0%,
+      rgb(37 99 235 / 22%) 30%,
+      rgb(255 255 255 / 28%) 55%,
+      rgb(180 132 28 / 28%) 80%,
+      rgb(255 255 255 / 76%) 100%
+    );
+  }
+
+  .pin-badge {
+    background:
+      radial-gradient(circle at 28% 16%, rgb(255 250 225 / 90%), transparent 52%),
+      linear-gradient(145deg, rgb(200 151 43 / 24%), rgb(155 118 37 / 12%)),
+      rgb(255 255 255 / 62%);
+    border-color: rgb(169 123 30 / 38%);
+    color: var(--gold-liquid-3, #8c6416);
+    box-shadow:
+      inset 0 1.5px 0 rgb(255 255 255 / 92%),
+      0 10px 26px rgb(155 118 37 / 18%),
+      0 3px 10px rgb(27 46 70 / 10%);
+  }
+
+  .pin-step-pill {
+    border-color: rgb(155 118 37 / 28%);
+    background: rgb(155 118 37 / 10%);
+  }
+
+  .pin-step-seg {
+    background: rgb(32 43 54 / 14%);
+  }
+
+  .pin-dots-shell {
+    border-color: rgb(56 73 90 / 12%);
+    background: linear-gradient(180deg, rgb(32 48 68 / 6%), rgb(255 255 255 / 45%));
+    box-shadow:
+      inset 0 2px 6px rgb(27 46 70 / 10%),
+      inset 0 -1px 0 rgb(255 255 255 / 90%);
+  }
+
+  .pin-dot {
+    border-color: rgb(56 73 90 / 28%);
+    background: rgb(255 255 255 / 55%);
+    box-shadow: inset 0 1px 2px rgb(27 46 70 / 14%);
+  }
+
+  .pin-dot.is-current {
+    border-color: rgb(37 99 235 / 62%);
+    box-shadow: 0 0 0 4px rgb(37 99 235 / 12%);
+  }
+
+  .pin-dot.is-filled {
+    border-color: rgb(140 100 22 / 55%);
+    box-shadow: 0 0 12px rgb(180 132 28 / 38%), 0 2px 5px rgb(27 46 70 / 18%);
+  }
+
+  #pin-lock-dialog .pin-key {
+    border-color: rgb(255 255 255 / 88%);
+    background:
+      radial-gradient(circle at 32% 16%, rgb(255 255 255 / 95%), transparent 52%),
+      linear-gradient(165deg, rgb(255 255 255 / 72%) 0%, rgb(232 240 248 / 50%) 100%);
+    box-shadow:
+      inset 0 1.5px 0 rgb(255 255 255 / 96%),
+      inset 0 -2px 5px rgb(38 62 90 / 8%),
+      0 8px 18px rgb(27 46 70 / 11%);
+    color: var(--ink);
+  }
+
+  #pin-lock-dialog .pin-key::before {
+    background: linear-gradient(180deg, rgb(255 255 255 / 90%), transparent);
+  }
+
+  @media (hover: hover) {
+    #pin-lock-dialog .pin-key:hover:not(:disabled) {
+      border-color: rgb(37 99 235 / 32%);
+      background:
+        radial-gradient(circle at 32% 16%, #fff, transparent 54%),
+        linear-gradient(165deg, rgb(255 255 255 / 92%) 0%, rgb(225 237 252 / 68%) 100%);
+      box-shadow:
+        inset 0 1.5px 0 #fff,
+        0 10px 24px rgb(27 46 70 / 14%),
+        0 0 16px rgb(37 99 235 / 12%);
+    }
+  }
+
+  #pin-lock-dialog .pin-key:active:not(:disabled),
+  #pin-lock-dialog .pin-key.is-pressed:not(:disabled) {
+    border-color: rgb(169 123 30 / 56%);
+    background:
+      radial-gradient(circle at 50% 50%, rgb(200 151 43 / 24%), rgb(255 255 255 / 80%) 80%);
+    box-shadow:
+      inset 0 2px 8px rgb(155 118 37 / 14%),
+      0 2px 8px rgb(27 46 70 / 12%);
+    color: var(--gold-liquid-4, #6b4b0d);
+  }
+
+  #pin-lock-dialog .pin-key--action {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  @media (hover: hover) {
+    #pin-lock-dialog .pin-key--action:hover:not(:disabled) {
+      background: rgb(32 43 54 / 7%);
+      border-color: rgb(32 43 54 / 12%);
+      box-shadow: none;
+    }
+  }
+
+  .pin-ripple {
+    background: radial-gradient(circle, rgb(200 151 43 / 42%) 0%, rgb(37 99 235 / 16%) 55%, transparent 74%);
+  }
+
+  .pin-password-wrap input {
+    border-color: rgb(56 73 90 / 20%);
+    background: rgb(255 255 255 / 66%);
+    box-shadow: inset 0 2px 5px rgb(27 46 70 / 7%);
+  }
+
+  #pin-lock-dialog .pin-cta-primary {
+    border-color: rgb(37 99 235 / 50%);
+    background: linear-gradient(155deg, #3b82f6, #2563eb);
+    color: #fff;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%), 0 10px 24px rgb(37 99 235 / 24%);
+  }
+
+  #pin-lock-dialog .pin-cta-secondary {
+    background: rgb(255 255 255 / 62%);
+    border-color: rgb(56 73 90 / 18%);
+  }
+
+  #pin-lock-dialog .pin-eye-btn:hover:not(:disabled) {
+    background: rgb(32 43 54 / 7%);
+  }
+}
+
+/* Mobile 360px & short screens */
+@media (max-width: 390px) {
+  .pin-glass-card {
+    padding: 22px 16px 18px;
+    border-radius: 28px;
+  }
+
+  .pin-badge {
+    width: 52px;
+    height: 52px;
+    border-radius: 17px;
+  }
+
+  .pin-keypad {
+    gap: 10px 12px;
+    max-width: 244px;
+  }
+
+  #pin-lock-dialog .pin-key {
+    width: 60px;
+    height: 60px;
+  }
+
+  #pin-lock-dialog .pin-key:not(.pin-key--action) {
+    font-size: 23px;
+  }
+}
+
+@media (max-height: 650px) {
+  .pin-glass-card {
+    padding: 18px 20px 14px;
+  }
+
+  .pin-header {
+    margin-bottom: 10px;
+  }
+
+  .pin-badge {
+    width: 46px;
+    height: 46px;
+    margin-bottom: 8px;
+  }
+
+  .pin-feedback {
+    margin: 2px 0 8px;
+  }
+
+  .pin-keypad {
+    gap: 8px 12px;
+  }
+
+  #pin-lock-dialog .pin-key {
+    width: 54px;
+    height: 54px;
+    min-height: 48px;
+  }
+
+  #pin-lock-dialog .pin-key:not(.pin-key--action) {
+    font-size: 21px;
+  }
+
+  .pin-footer {
+    margin-top: 10px;
+  }
+}
+
+/* Animations */
+@keyframes pin-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pin-backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes pin-ambient-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes pin-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes pin-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pin-card-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-16px) scale(1.045);
+  }
+}
+
+@keyframes pin-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pin-dot-pop {
+  0% { transform: scale(0.6); }
+  58% { transform: scale(1.3); }
+  100% { transform: scale(1.18); }
+}
+
+@keyframes pin-dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgb(52 127 255 / 12%); }
+  50% { box-shadow: 0 0 0 6px rgb(52 127 255 / 22%); }
+}
+
+@keyframes pin-dot-wave {
+  0% { transform: scale(1.15); }
+  45% { transform: scale(1.42) translateY(-3px); }
+  100% { transform: scale(1.18) translateY(0); }
+}
+
+@keyframes pin-shake {
+  0%, 100% { transform: translateX(0); }
+  14% { transform: translateX(-11px); }
+  28% { transform: translateX(10px); }
+  44% { transform: translateX(-7px); }
+  60% { transform: translateX(6px); }
+  76% { transform: translateX(-3px); }
+  90% { transform: translateX(2px); }
+}
+
+@keyframes pin-ripple-out {
+  from {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.9;
+  }
+  to {
+    transform: translate(-50%, -50%) scale(11);
+    opacity: 0;
+  }
+}
+
+@keyframes pin-orb-drift-a {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(34px, 26px) scale(1.12); }
+}
+
+@keyframes pin-orb-drift-b {
+  from { transform: translate(0, 0) scale(1); }
+  to { transform: translate(-28px, -24px) scale(1.1); }
+}
+
+@keyframes pin-orb-drift-c {
+  from { transform: translate(0, 0) scale(0.95); }
+  to { transform: translate(-22px, 32px) scale(1.08); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pin-orb,
+  .pin-dot.is-current {
+    animation: none;
+  }
 }

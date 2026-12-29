@@ -174,13 +174,30 @@ svg { display: block; flex: 0 0 auto; }
 }
 .load-failure { flex-direction: column; }
 .load-failure p { max-width: 340px; margin: 0; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 #status {
   position: fixed;
   z-index: 20;
   top: max(10px, env(safe-area-inset-top, 0));
   left: 50%;
+  display: flex;
   width: min(calc(100% - 32px), 520px);
-  padding: 11px 16px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
   transform: translateX(-50%);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -190,6 +207,20 @@ svg { display: block; flex: 0 0 auto; }
   font-size: 14px;
   text-align: center;
 }
+#status .status-message { flex: 0 1 auto; }
+#status .status-action {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 45%, var(--line));
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 13px;
+  font-weight: 650;
+  box-shadow: none;
+}
+#status .status-action:hover { border-color: var(--accent-strong); }
 #status[data-kind="success"] { color: var(--gold-ink); }
 #status[data-kind="error"], .form-error, .out, .warning { color: var(--bad); }
 #status[data-kind="loading"] { display: flex; align-items: center; justify-content: center; gap: 10px; }
@@ -465,6 +496,7 @@ small { font-size: 13px; }
   align-items: center;
   gap: 10px;
   margin-inline: auto;
+  transition: opacity .2s ease;
 }
 .tab-bar-fallback, #tab-bar-root { flex: 1 1 auto; min-width: 0; }
 .tab-bar-fallback { width: 100%; }
@@ -1176,4 +1208,60 @@ button:disabled {
   .account-dot { outline: 1px solid CanvasText; }
   nav button[aria-current="page"] { outline: 2px solid Highlight; }
   #tab-bar-root [role="tab"][aria-selected="true"] { outline: 2px solid Highlight; }
+}
+
+.account-card.is-overdrawn,
+.settings-account-row.is-overdrawn {
+  border-color: color-mix(in srgb, var(--bad) 52%, var(--line));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--bad) 10%, transparent), transparent 65%), var(--surface);
+}
+.account-card.is-overdrawn .account-balance,
+.settings-account-row.is-overdrawn .overdrawn-badge {
+  color: var(--bad);
+}
+.overdrawn-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .01em;
+  vertical-align: middle;
+}
+.history-load-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 14px;
+}
+.history-load-more button { width: auto; min-width: 180px; }
+.sw-update-banner {
+  position: fixed;
+  z-index: 30;
+  right: 16px;
+  bottom: max(92px, calc(84px + env(safe-area-inset-bottom, 0)));
+  left: 16px;
+  display: flex;
+  width: min(calc(100% - 32px), 520px);
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-inline: auto;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent-strong) 45%, var(--line));
+  border-radius: 16px;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  color: var(--ink);
+  font-size: 14px;
+}
+.sw-update-banner button {
+  min-height: 44px;
+  padding: 6px 14px;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bottom-dock { transition: none; }
 }

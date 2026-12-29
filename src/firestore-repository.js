@@ -74,20 +74,21 @@ export async function restoreBackup(db, userId, backup, currentDocuments) {
   const validationError = validateBackup(backup);
   if (validationError) throw new Error(validationError);
   const existingEntries = currentDocuments.filter((item) => item.id !== "settings");
-  const operationCount = existingEntries.length + backup.entries.length + 1;
-  if (operationCount > 500) {
-    throw new Error("This restore would exceed Firestore's 500-write atomic batch limit. Export and clear old entries first.");
-  }
-
-  const batch = writeBatch(db);
   const collectionRef = collection(db, `users/${userId}/items`);
-  existingEntries.forEach((item) => batch.delete(doc(collectionRef, item.id)));
-  batch.set(doc(collectionRef, "settings"), normalizeSettings(backup.settings));
-  backup.entries.forEach((entry) => {
-    const id = crypto.randomUUID();
-    batch.set(doc(collectionRef, id), { ...entry, id });
-  });
-  await batch.commit();
+  const operations = [
+    ...existingEntries.map((item) => (batch) => batch.delete(doc(collectionRef, item.id))),
+    (batch) => batch.set(doc(collectionRef, "settings"), normalizeSettings(backup.settings)),
+    ...backup.entries.map((entry) => {
+      const id = crypto.randomUUID();
+      return (batch) => batch.set(doc(collectionRef, id), { ...entry, id });
+    }),
+  ];
+  const CHUNK_SIZE = 400;
+  for (let index = 0; index < operations.length; index += CHUNK_SIZE) {
+    const batch = writeBatch(db);
+    operations.slice(index, index + CHUNK_SIZE).forEach((applyOp) => applyOp(batch));
+    await batch.commit();
+  }
 }
 
 export async function saveCategoryBudget(db, userId, category, amount, currency) {
