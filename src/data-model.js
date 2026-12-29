@@ -1,6 +1,15 @@
 export const CATEGORY_NAMES = ["Food", "Transport", "Mobile & internet", "Bills", "Shopping", "Study", "Family", "Other"];
 export const MAX_ACCOUNTS = 1000;
+export const MAX_BACKUP_FILE_BYTES = 2_000_000;
 export const MAX_BACKUP_ENTRIES = 499;
+
+/** Removes PIN credentials from a settings snapshot before it travels in a backup. */
+export function withoutPinCredentials(settings) {
+  if (!settings || typeof settings !== "object") return settings;
+  const { pinHash, pinSalt, pinEnabled, ...rest } = settings;
+  if (pinHash === undefined && pinSalt === undefined && pinEnabled === undefined) return settings;
+  return { ...rest, pinEnabled: false, pinHash: null, pinSalt: null };
+}
 export const ENTRY_TYPES = {
   out: ["Spent", -1],
   in: ["Money received", 1],
@@ -152,9 +161,9 @@ export function summarizeMonth(entries, month) {
 
 export function validateBackup(backup) {
   if (!backup || backup.format !== "my-kharcha-backup" || backup.version !== 1
-    || !Array.isArray(backup.entries) || backup.entries.length > MAX_BACKUP_ENTRIES
+    || !Array.isArray(backup.entries)
     || !backup.settings || !Array.isArray(backup.settings.accounts)) {
-    return `This backup is not supported or contains too many entries (maximum ${MAX_BACKUP_ENTRIES}).`;
+    return "This backup is not supported.";
   }
   const settings = backup.settings;
   if (settings.accounts.length > MAX_ACCOUNTS) {

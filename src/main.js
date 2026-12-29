@@ -11,7 +11,7 @@ import { PrivacyLockController } from "./privacy-lock.js";
 import { PinLockController } from "./pin-lock.js";
 import { stateManager } from "./state-manager.js";
 import {
-  CATEGORY_NAMES, ENTRY_TYPES, MAX_ACCOUNTS, calculateBalance,
+  CATEGORY_NAMES, ENTRY_TYPES, MAX_ACCOUNTS, MAX_BACKUP_FILE_BYTES, calculateBalance,
   normalizeSettings, summarizeMonth, validateEntry, validateBackup,
 } from "./data-model.js";
 
@@ -905,6 +905,7 @@ function renderSettings() {
         <button id="export" class="secondary settings-action" type="button"><span>Export backup</span><span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></button>
         <button id="import" class="secondary settings-action" type="button"><span>Restore backup</span><span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></button>
         <button id="drive-backup" class="secondary settings-action" type="button">${import.meta.env.VITE_GOOGLE_CLIENT_ID ? "Back up to Google Drive" : "Google Drive backup · setup needed"}</button>
+        <small>Backups include your accounts, entries, and budgets, but never your Security PIN. PIN settings stay on this device and are not part of a restore.</small>
         <small>Drive backup is manual. It requests access only to files created or opened by Kharcha; no Drive access token is saved.</small>
       </section>
       <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Privacy and account</h2><p>Optional analytics and sign-in controls.</p></div></div>
@@ -1479,7 +1480,9 @@ async function importBackup(button) {
     await runButtonAction(button, "Restoring backup…", async () => {
       try {
         notify("Checking your backup…");
-        if (file.size > 2_000_000) throw new Error("Backup files must be smaller than 2 MB.");
+        if (file.size > MAX_BACKUP_FILE_BYTES) {
+          throw new Error("Backup files must be smaller than 2 MB.");
+        }
         const backup = JSON.parse(await file.text());
         const validationError = validateBackup(backup);
         if (validationError) throw new Error(validationError);
