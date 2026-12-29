@@ -2,7 +2,7 @@ import {
   collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch,
 } from "firebase/firestore";
 import {
-  CATEGORY_NAMES, validateEntry, validateBackup, normalizeSettings, isRuleDue,
+  CATEGORY_NAMES, validateEntry, validateBackup, normalizeSettings, isRuleDue, withoutPinCredentials,
 } from "./data-model.js";
 
 export function subscribeToUserData(db, userId, onData, onError) {
@@ -74,7 +74,16 @@ export async function restoreBackup(db, userId, backup, currentDocuments) {
   const validationError = validateBackup(backup);
   if (validationError) throw new Error(validationError);
   const existingEntries = currentDocuments.filter((item) => item.id !== "settings");
+  const currentSettingsDoc = currentDocuments.find((item) => item.id === "settings");
   const collectionRef = collection(db, `users/${userId}/items`);
+  // PIN credentials must never travel in a portable backup file. Preserve the
+  // destination account's existing PIN settings instead of importing them.
+  const settings = {
+    ...withoutPinCredentials(backup.settings),
+    pinHash: currentSettingsDoc?.pinHash ?? null,
+    pinSalt: currentSettingsDoc?.pinSalt ?? null,
+    pinEnabled: Boolean(currentSettingsDoc?.pinEnabled),
+  };
   const added = backup.entries.map((entry) => ({ ...entry, id: crypto.randomUUID() }));
   const commit = async (operations) => {
     const batch = writeBatch(db);
@@ -94,7 +103,7 @@ export async function restoreBackup(db, userId, backup, currentDocuments) {
     }
     firstDeletes = existingEntries.slice(0, CHUNK_SIZE - 1);
     await commit([
-      (batch) => batch.set(doc(collectionRef, "settings"), normalizeSettings(backup.settings)),
+      (batch) => batch.set(doc(collectionRef, "settings"), normalizeSettings(settings)),
       ...firstDeletes.map(remove),
     ]);
   } catch (error) {
