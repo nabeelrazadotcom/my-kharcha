@@ -21,6 +21,9 @@ export function createDefaultSettings() {
     limitCurrency: "PKR",
     budgetsCurrency: "PKR",
     recurring: [],
+    pinEnabled: false,
+    pinHash: null,
+    pinSalt: null,
   };
 }
 
@@ -46,6 +49,7 @@ export function normalizeSettings(value) {
   }
   const recurring = Array.isArray(value.recurring) && value.recurring.length <= 100
     ? value.recurring.filter((rule) => isValidRecurringRule(rule, accountIds)) : [];
+  const pinEnabled = Boolean(value.pinEnabled && typeof value.pinHash === "string" && value.pinHash.length === 64 && typeof value.pinSalt === "string" && value.pinSalt.length >= 16);
   return {
     ...defaults,
     ...value,
@@ -56,6 +60,9 @@ export function normalizeSettings(value) {
     limitCurrency: isValidCurrency(value.limitCurrency) ? value.limitCurrency : "PKR",
     budgetsCurrency: isValidCurrency(value.budgetsCurrency) ? value.budgetsCurrency : "PKR",
     recurring,
+    pinEnabled,
+    pinHash: pinEnabled ? value.pinHash : null,
+    pinSalt: pinEnabled ? value.pinSalt : null,
     id: "settings",
   };
 }

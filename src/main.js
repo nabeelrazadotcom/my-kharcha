@@ -8,6 +8,7 @@ import { app, auth, getDatabase } from "./firebase-client.js";
 import { fetchExchangeRate, readCachedExchangeRate } from "./currency-service.js";
 import { prepareGoogleDriveBackup, uploadBackupToGoogleDrive } from "./google-drive-backup.js";
 import { PrivacyLockController } from "./privacy-lock.js";
+import { PinLockController } from "./pin-lock.js";
 import {
   CATEGORY_NAMES, ENTRY_TYPES, MAX_ACCOUNTS, calculateBalance, createDefaultSettings,
   normalizeSettings, summarizeMonth, validateEntry, validateBackup,
@@ -15,6 +16,7 @@ import {
 
 const $ = (selector) => document.querySelector(selector);
 const privacyLock = new PrivacyLockController(auth, $("#dlg"));
+let pinLock = null;
 const COLORS = ["#8298ad", "#8b9b91", "#9d8f7d", "#8987a1", "#9b858a", "#728f98", "#929978"];
 const ANALYTICS_CONSENT_KEY = "kharcha-analytics-consent";
 const ERROR_CONSENT_KEY = "kharcha-error-monitoring-consent";
@@ -642,6 +644,8 @@ function loadDocuments(nextDocuments) {
   documents = nextDocuments;
   const settingsDocument = documents.find((document) => document.id === "settings");
   state = normalizeSettings(settingsDocument || state);
+  if (!pinLock && repository) pinLock = new PinLockController(auth, repository);
+  if (pinLock) pinLock.setContext(activeUser, state);
   tx = documents.filter((document) => document.id !== "settings");
   tx.sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
   seedCachedFxRates();
@@ -800,6 +804,7 @@ function renderSettings() {
       <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Preferences</h2><p>Things you rarely need to change.</p></div></div>
         <button id="display-currency" class="secondary settings-action" type="button"><span>Display currency</span><b>${escapeHtml(state.displayCurrency)}</b></button>
         <button id="privacy-lock-settings" class="secondary settings-action" type="button"><span>Privacy lock</span><b>${privacyLock.getIdleMinutes() ? `After ${privacyLock.getIdleMinutes()} min` : "Off"}</b></button>
+        <button id="pin-settings" class="secondary settings-action" type="button"><span>Security PIN</span><b>${state.pinEnabled ? "On" : "Off"}</b></button>
       </section>
       <section class="surface-card settings-panel"><div class="section-heading"><div><h2>Data and backup</h2><p>Your data stays in your Firebase account.</p></div></div>
         <button id="export" class="secondary settings-action" type="button"><span>Export backup</span><span class="account-edit-mark" aria-hidden="true">${ICONS.chevronRight}</span></button>
@@ -1500,6 +1505,22 @@ document.addEventListener("click", async (event) => {
       render();
       notify(Number(values.minutes) ? "Privacy lock updated." : "Privacy lock turned off.", "success");
     });
+  if (button.id === "pin-settings") {
+    if (state.pinEnabled) {
+      if (window.confirm("Turn off your security PIN? You will not be asked for it when opening Kharcha.")) {
+        await runButtonAction(button, "Turning off PIN…", async () => {
+          await pinLock.disablePin();
+          render();
+          notify("Security PIN turned off.", "success");
+        }, "Could not turn off the security PIN. Check your connection and try again.");
+      }
+    } else {
+      pinLock.promptSetup(() => {
+        render();
+        notify("Security PIN enabled. You will be asked for it when opening Kharcha.", "success");
+      });
+    }
+  }
   if (button.id === "hero-limit") {
     const convertedLimit = convertAmount(state.limit, state.limitCurrency || "PKR");
     const limitInputCurrency = convertedLimit === null ? (state.limitCurrency || "PKR") : state.displayCurrency;
@@ -1751,6 +1772,7 @@ if (!auth) {
     privacyLock.setUser(user);
     db = null;
     repository = null;
+    if (pinLock) pinLock.setContext(null, null);
     state = createDefaultSettings();
     tx = [];
     documents = [];
@@ -1767,6 +1789,7 @@ if (!auth) {
       showSignIn();
       return;
     }
+    if (pinLock) await pinLock.setContext(user, state);
     void mountLiquidTabBar();
     if (import.meta.env.VITE_GOOGLE_CLIENT_ID) {
       void prepareGoogleDriveBackup().catch((error) => console.error("Google Drive setup did not load", error));
@@ -1784,6 +1807,7 @@ if (!auth) {
       if (activeUser?.uid !== user.uid) return;
       db = database;
       repository = repositoryModule;
+      if (!pinLock) pinLock = new PinLockController(auth, repository);
       unsubscribe = repository.subscribeToUserData(db, user.uid, loadDocuments, (error) => {
         if (hasLoadedUserData) {
           notify("Live updates paused. Your loaded data is still available.", "error", 7000);

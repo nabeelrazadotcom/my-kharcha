@@ -1,0 +1,130 @@
+.pin-lock-dialog {
+  border: none;
+  background: var(--surface, #1e222b);
+  color: var(--text, #f1f3f5);
+  padding: 2rem;
+  border-radius: 20px;
+  width: min(360px, 92vw);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+  animation: pinDialogIn 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.pin-lock-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+}
+
+@keyframes pinDialogIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.pin-lock-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1rem;
+}
+
+.pin-lock-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #d4af37, #aa820a);
+  color: #12151c;
+  font-weight: 800;
+  font-size: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(212, 175, 55, 0.3);
+  margin-bottom: 0.25rem;
+}
+
+.pin-lock-card h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin: 0;
+}
+
+.pin-lock-card p {
+  font-size: 0.875rem;
+  color: var(--muted, #9ba1a6);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.pin-dots {
+  display: flex;
+  gap: 12px;
+  margin: 0.5rem 0 1rem;
+}
+
+.pin-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border, rgba(255, 255, 255, 0.2));
+  background: transparent;
+  transition: all 0.2s ease;
+}
+
+.pin-dot.filled {
+  background: #d4af37;
+  border-color: #d4af37;
+  box-shadow: 0 0 8px rgba(212, 175, 55, 0.5);
+  transform: scale(1.1);
+}
+
+.pin-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: 260px;
+  margin-top: 0.5rem;
+}
+
+.pin-keypad button {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: inherit;
+  font-size: 1.25rem;
+  font-weight: 600;
+  height: 52px;
+  border-radius: 14px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.pin-keypad button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.pin-keypad button:active {
+  transform: scale(0.95);
+  background: rgba(212, 175, 55, 0.2);
+  border-color: #d4af37;
+}
+
+.pin-action-btn {
+  font-size: 0.9rem !important;
+  color: var(--muted, #9ba1a6);
+}
+
+.pin-lock-footer {
+  margin-top: 0.5rem;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}

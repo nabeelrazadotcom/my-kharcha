@@ -89,6 +89,7 @@ Recurring rules are monthly `out` or `in` templates with an account ID, amount, 
 - Recurring entries are monthly expense/income only. Generation happens when the app is opened online, so it is not a background scheduler. Paused rules advance past due months when the app is online.
 - Predictive insights use a simple local spending pace estimate; richer predictive insights are not implemented.
   - The privacy lock defaults to five minutes and supports 1/5/15 minutes or off. It locks after the selected idle interval; hiding, closing, or reloading the app does not force a lock, and a reload starts a fresh idle interval while Firebase keeps the signed-in session. Unlock reauthenticates the current Firebase email/password or Google user with that provider. It is a casual-access screen lock, not protection from someone with browser developer tools or access to the signed-in device profile.
+- **5-digit PIN lock**: once enabled, users must enter their PIN to access the app. The PIN is salted and hashed (SHA-256) with a per-user salt, stored in user settings (`pinHash`, `pinSalt`). Verification works offline. Brute-force protection locks after 3 failed attempts with exponential backoff. Recovery requires re-authentication with the underlying Firebase method (Google or Email/Password).
 - Sign-in supports email/password and Google popup authentication. Google popup sign-in requires the provider enabled in Firebase Authentication and the deployed domain authorized there.
 
 ## 8. Test before every push
