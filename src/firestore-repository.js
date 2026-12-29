@@ -3,6 +3,7 @@ import {
 } from "firebase/firestore";
 import {
   CATEGORY_NAMES, validateEntry, validateBackup, normalizeSettings, isRuleDue, withoutPinCredentials,
+  diffSettings,
 } from "./data-model.js";
 
 export function subscribeToUserData(db, userId, onData, onError) {
@@ -65,21 +66,13 @@ export async function updateSettings(db, userId, update) {
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(reference);
     const current = normalizeSettings(snapshot.exists() ? snapshot.data() : null);
+    // Mutator receives normalized current settings and must return a FULL next settings object.
+    // This ensures normalizeSettings fills in all defaults and no fields are silently dropped.
     const next = normalizeSettings(update(current));
-    // Compute diff: only update fields that actually changed
-    const updates = {};
-    if (next.accounts !== current.accounts) updates.accounts = next.accounts;
-    if (next.limit !== current.limit) updates.limit = next.limit;
-    if (next.displayCurrency !== current.displayCurrency) updates.displayCurrency = next.displayCurrency;
-    if (next.limitCurrency !== current.limitCurrency) updates.limitCurrency = next.limitCurrency;
-    if (next.budgetsCurrency !== current.budgetsCurrency) updates.budgetsCurrency = next.budgetsCurrency;
-    if (JSON.stringify(next.budgets) !== JSON.stringify(current.budgets)) updates.budgets = next.budgets;
-    if (JSON.stringify(next.recurring) !== JSON.stringify(current.recurring)) updates.recurring = next.recurring;
-    if (next.pinEnabled !== current.pinEnabled) updates.pinEnabled = next.pinEnabled;
-    if (next.pinHash !== current.pinHash) updates.pinHash = next.pinHash;
-    if (next.pinSalt !== current.pinSalt) updates.pinSalt = next.pinSalt;
-    if (Object.keys(updates).length > 0) {
-      transaction.update(reference, updates);
+    if (snapshot.exists()) {
+      transaction.update(reference, next);
+    } else {
+      transaction.set(reference, next);
     }
   });
 }

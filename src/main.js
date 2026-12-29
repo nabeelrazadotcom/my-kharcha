@@ -801,20 +801,19 @@ async function saveSettings(nextState = stateManager.state) {
   stateManager.updateOptimisticSettings(optimisticState);
   notify("Saving settings…", "loading", 0);
   try {
-    await repository.updateSettings(db, stateManager.activeUser.uid, (current) => {
-      const optimisticNormalized = normalizeSettings(nextState);
-      const updates = {};
-      if (optimisticNormalized.accounts !== current.accounts) updates.accounts = optimisticNormalized.accounts;
-      if (optimisticNormalized.limit !== current.limit) updates.limit = optimisticNormalized.limit;
-      if (optimisticNormalized.displayCurrency !== current.displayCurrency) updates.displayCurrency = optimisticNormalized.displayCurrency;
-      if (optimisticNormalized.limitCurrency !== current.limitCurrency) updates.limitCurrency = optimisticNormalized.limitCurrency;
-      if (JSON.stringify(optimisticNormalized.budgets) !== JSON.stringify(current.budgets)) updates.budgets = optimisticNormalized.budgets;
-      if (JSON.stringify(optimisticNormalized.recurring) !== JSON.stringify(current.recurring)) updates.recurring = optimisticNormalized.recurring;
-      if (optimisticNormalized.pinEnabled !== current.pinEnabled) updates.pinEnabled = optimisticNormalized.pinEnabled;
-      if (optimisticNormalized.pinHash !== current.pinHash) updates.pinHash = optimisticNormalized.pinHash;
-      if (optimisticNormalized.pinSalt !== current.pinSalt) updates.pinSalt = optimisticNormalized.pinSalt;
-      return updates;
-    });
+    await repository.updateSettings(db, stateManager.activeUser.uid, (current) => ({
+      ...current,
+      accounts: optimisticState.accounts,
+      limit: optimisticState.limit,
+      displayCurrency: optimisticState.displayCurrency,
+      limitCurrency: optimisticState.limitCurrency,
+      budgets: optimisticState.budgets,
+      budgetsCurrency: optimisticState.budgetsCurrency,
+      recurring: optimisticState.recurring,
+      pinEnabled: optimisticState.pinEnabled,
+      pinHash: optimisticState.pinHash,
+      pinSalt: optimisticState.pinSalt,
+    }));
     notify("Settings saved.", "success");
   } catch (error) {
     if (stateManager.state === optimisticState) {
@@ -822,6 +821,7 @@ async function saveSettings(nextState = stateManager.state) {
     }
     console.error("Settings save failed", error);
     notify("");
+
     throw new Error(!navigator.onLine
       ? "You're offline. Reconnect, then try saving again."
       : "Could not save these settings. Check your connection or account access and try again.", { cause: error });

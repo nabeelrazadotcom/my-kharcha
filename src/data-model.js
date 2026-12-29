@@ -10,6 +10,42 @@ export function withoutPinCredentials(settings) {
   if (pinHash === undefined && pinSalt === undefined && pinEnabled === undefined) return settings;
   return { ...rest, pinEnabled: false, pinHash: null, pinSalt: null };
 }
+
+/** Recursive deep equality check, ignoring object key order. */
+export function deepEqual(a, b) {
+  if (a === b) return true;
+  if (a === null || b === null) return a === b;
+  if (typeof a !== typeof b) return false;
+  if (typeof a !== "object") return a === b;
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((key, i) => deepEqual(a[key], b[key]));
+}
+
+/** Returns only changed fields among known settings fields, using deepEqual. */
+export function diffSettings(current, next) {
+  const fields = [
+    "accounts", "limit", "budgets", "displayCurrency",
+    "limitCurrency", "budgetsCurrency", "recurring",
+    "pinEnabled", "pinHash", "pinSalt",
+  ];
+  const changed = {};
+  for (const field of fields) {
+    if (!deepEqual(current[field], next[field])) {
+      changed[field] = next[field];
+    }
+  }
+  return changed;
+}
+
+/** Removes PIN credentials from a settings snapshot before it travels in a backup. */
+export function withoutPinCredentials(settings) {
+  if (!settings || typeof settings !== "object") return settings;
+  const { pinHash, pinSalt, pinEnabled, ...rest } = settings;
+  if (pinHash === undefined && pinSalt === undefined && pinEnabled === undefined) return settings;
+  return { ...rest, pinEnabled: false, pinHash: null, pinSalt: null };
+}
 export const ENTRY_TYPES = {
   out: ["Spent", -1],
   in: ["Money received", 1],
