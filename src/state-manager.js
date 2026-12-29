@@ -10,8 +10,6 @@ class StateManager {
     this.settingsWriteActive = false;
     this.pendingDeletes = new Map();
     this.listeners = new Set();
-    this.offlineQueue = [];  // Queue of field-level intent operations for offline
-    this.isOnline = navigator.onLine;
   }
 
   subscribe(listener) {
@@ -37,8 +35,6 @@ class StateManager {
       tab: this.tab,
       activeUser: this.activeUser,
       settingsWriteActive: this.settingsWriteActive,
-      offlineQueueLength: this.offlineQueue.length,
-      isOnline: this.isOnline,
     };
   }
 
@@ -56,7 +52,7 @@ class StateManager {
     const entry = this.tx.find((item) => item.id === id);
     if (!entry) return null;
     this.pendingDeletes.set(id, { entry, timerId });
-    this.tx = this.documents.filter((item) => item.id !== id);
+    this.tx = this.tx.filter((item) => item.id !== id);
     this.notifyListeners();
     return entry;
   }
@@ -107,68 +103,6 @@ class StateManager {
     if (!silent) this.notifyListeners();
   }
 
-  // Queue a field-level intent for offline processing
-  queueFieldIntent(operation, path, value) {
-    this.offlineQueue.push({ operation, path, value, timestamp: Date.now() });
-    if (!this.offlineQueue.length) this.notifyListeners();
-    return this.offlineQueue.length - 1;
-  }
-
-  // Set online/offline status and replay queue if coming online
-  setOnlineStatus(isOnline) {
-    this.isOnline = isOnline;
-    if (isOnline && this.offlineQueue.length > 0) {
-      // Replay queued operations when coming online
-      this.replayOfflineQueue().catch((error) =>
-        console.error("Offline queue replay failed", error)
-      );
-    }
-    this.notifyListeners();
-  }
-
-  // Replay all queued operations against fresh server settings
-  async replayOfflineQueue(db, userId) {
-    if (this.offlineQueue.length === 0) return;
-    
-    notify("Syncing settings changes from this device…", "loading", 0);
-    
-    try {
-      const updates = {};
-      
-      // Process each queued operation
-      for (const { operation, path, value } of this.offlineQueue) {
-        if (operation === 'set') {
-          // Set specific field path
-          const fieldPath = path.split('.');
-          let target = updates;
-          for (let i = 0; i < fieldPath.length - 1; i++) {
-            if (target[fieldPath[i]] === undefined) target[fieldPath[i]] = {};
-            target = target[fieldPath[i]];
-          }
-          target[fieldPath[fieldPath.length - 1]] = value;
-        }
-      }
-      
-      // Apply updates via repository - this will use the field-level transaction.update()
-      if (Object.keys(updates).length > 0) {
-        await repository.updateSettings(db, userId, (current) => ({
-          ...current,
-          ...updates,
-        }));
-      }
-      
-      // Clear the queue after successful replay
-      this.offlineQueue = [];
-      notify("Settings synced from this device.", "success");
-    } catch (error) {
-      console.error("Offline queue replay failed", error);
-      notify("Failed to sync settings. Check your connection.", "error");
-      throw error;
-    } finally {
-      this.notifyListeners();
-    }
-  }
-
   reset({ silent = true } = {}) {
     this.clearPendingDeletes();
     this.tx = [];
@@ -176,7 +110,6 @@ class StateManager {
     this.state = createDefaultSettings();
     this.tab = "home";
     this.settingsWriteActive = false;
-    this.offlineQueue = [];
     if (!silent) this.notifyListeners();
   }
 }
