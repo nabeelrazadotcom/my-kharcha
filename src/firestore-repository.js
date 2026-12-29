@@ -2,7 +2,7 @@ import {
   collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch,
 } from "firebase/firestore";
 import {
-  CATEGORY_NAMES, validateEntry, validateBackup, normalizeSettings,
+  CATEGORY_NAMES, validateEntry, validateBackup, normalizeSettings, isRuleDue,
 } from "./data-model.js";
 
 export function subscribeToUserData(db, userId, onData, onError) {
@@ -23,13 +23,13 @@ export async function deleteEntry(db, userId, id) {
   await deleteDoc(doc(db, `users/${userId}/items`, id));
 }
 
-export async function applyNextDueRecurringEntry(db, userId, currentMonth) {
+export async function applyNextDueRecurringEntry(db, userId, today) {
   const collectionRef = collection(db, `users/${userId}/items`);
   const settingsRef = doc(collectionRef, "settings");
   return runTransaction(db, async (transaction) => {
     const settingsSnapshot = await transaction.get(settingsRef);
     const current = normalizeSettings(settingsSnapshot.exists() ? settingsSnapshot.data() : null);
-    const rule = current.recurring.find((item) => item.nextMonth <= currentMonth);
+    const rule = current.recurring.find((item) => isRuleDue(item, today));
     if (!rule) return false;
     if (rule.active !== false) {
       const entryId = `rec_${rule.id}_${rule.nextMonth}`;
@@ -75,19 +75,44 @@ export async function restoreBackup(db, userId, backup, currentDocuments) {
   if (validationError) throw new Error(validationError);
   const existingEntries = currentDocuments.filter((item) => item.id !== "settings");
   const collectionRef = collection(db, `users/${userId}/items`);
-  const operations = [
-    ...existingEntries.map((item) => (batch) => batch.delete(doc(collectionRef, item.id))),
-    (batch) => batch.set(doc(collectionRef, "settings"), normalizeSettings(backup.settings)),
-    ...backup.entries.map((entry) => {
-      const id = crypto.randomUUID();
-      return (batch) => batch.set(doc(collectionRef, id), { ...entry, id });
-    }),
-  ];
-  const CHUNK_SIZE = 400;
-  for (let index = 0; index < operations.length; index += CHUNK_SIZE) {
+  const added = backup.entries.map((entry) => ({ ...entry, id: crypto.randomUUID() }));
+  const commit = async (operations) => {
     const batch = writeBatch(db);
-    operations.slice(index, index + CHUNK_SIZE).forEach((applyOp) => applyOp(batch));
+    operations.forEach((apply) => apply(batch));
     await batch.commit();
+  };
+  const remove = (item) => (batch) => batch.delete(doc(collectionRef, item.id));
+  const CHUNK_SIZE = 400;
+  // Order matters: nothing old is deleted until the new data and settings are saved.
+  const written = [];
+  let firstDeletes;
+  try {
+    for (let index = 0; index < added.length; index += CHUNK_SIZE) {
+      const chunk = added.slice(index, index + CHUNK_SIZE);
+      await commit(chunk.map((entry) => (batch) => batch.set(doc(collectionRef, entry.id), entry)));
+      written.push(...chunk);
+    }
+    firstDeletes = existingEntries.slice(0, CHUNK_SIZE - 1);
+    await commit([
+      (batch) => batch.set(doc(collectionRef, "settings"), normalizeSettings(backup.settings)),
+      ...firstDeletes.map(remove),
+    ]);
+  } catch (error) {
+    try {
+      for (let index = 0; index < written.length; index += CHUNK_SIZE) {
+        await commit(written.slice(index, index + CHUNK_SIZE).map(remove));
+      }
+    } catch (cleanupError) {
+      throw new Error("Restore failed. Your old data is safe, but some copied entries remain.", { cause: cleanupError });
+    }
+    throw new Error("Restore failed. Your data was not changed.", { cause: error });
+  }
+  try {
+    for (let index = firstDeletes.length; index < existingEntries.length; index += CHUNK_SIZE) {
+      await commit(existingEntries.slice(index, index + CHUNK_SIZE).map(remove));
+    }
+  } catch (error) {
+    throw new Error("Backup restored, but some old entries remain. Restore the same file again.", { cause: error });
   }
 }
 

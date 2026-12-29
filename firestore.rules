@@ -29,7 +29,8 @@ service cloud.firestore {
     }
 
     function validSettings(data) {
-      return data.keys().hasOnly(['id', 'accounts', 'limit', 'budgets', 'displayCurrency', 'limitCurrency', 'budgetsCurrency', 'recurring'])
+      return data.keys().hasOnly(['id', 'accounts', 'limit', 'budgets', 'displayCurrency', 'limitCurrency', 'budgetsCurrency', 'recurring',
+          'pinEnabled', 'pinHash', 'pinSalt'])
         && data.keys().hasAll(['id', 'accounts', 'limit'])
         && data.id == 'settings'
         && data.accounts is list
@@ -40,7 +41,12 @@ service cloud.firestore {
         && (!('limitCurrency' in data) || (data.limitCurrency is string && data.limitCurrency.matches('^[A-Z0-9]{3,5}$')))
         && (!('budgetsCurrency' in data) || (data.budgetsCurrency is string && data.budgetsCurrency.matches('^[A-Z0-9]{3,5}$')))
         && (!('recurring' in data) || (data.recurring is list && data.recurring.size() <= 100))
-        && (!('budgets' in data) || validBudgets(data.budgets));
+        && (!('budgets' in data) || validBudgets(data.budgets))
+        && (!('pinEnabled' in data) || data.pinEnabled is bool)
+        && (!('pinHash' in data) || data.pinHash == null
+          || (data.pinHash is string && data.pinHash.size() == 64))
+        && (!('pinSalt' in data) || data.pinSalt == null
+          || (data.pinSalt is string && data.pinSalt.size() >= 16 && data.pinSalt.size() <= 200));
     }
 
     function validEntry(data, entryId) {

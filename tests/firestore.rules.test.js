@@ -58,6 +58,16 @@ describe("Firestore authorization and document validation", () => {
     await assertFails(deleteDoc(doc(db, "users/owner/items/settings")));
   });
 
+  it("accepts the PIN fields the app saves and rejects bad ones", async () => {
+    const db = environment.authenticatedContext("owner").firestore();
+    const reference = doc(db, "users/owner/items/settings");
+    await assertSucceeds(setDoc(reference, { ...validSettings, pinEnabled: false, pinHash: null, pinSalt: null }));
+    await assertSucceeds(setDoc(reference, {
+      ...validSettings, pinEnabled: true, pinHash: "a".repeat(64), pinSalt: `pbkdf2:100000:${"b".repeat(32)}`,
+    }));
+    await assertFails(setDoc(reference, { ...validSettings, pinHash: "short" }));
+  });
+
   it("allows valid category budgets and rejects invalid settings", async () => {
     const db = environment.authenticatedContext("owner").firestore();
     const reference = doc(db, "users/owner/items/settings");
