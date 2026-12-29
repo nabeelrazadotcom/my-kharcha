@@ -66,7 +66,21 @@ export async function updateSettings(db, userId, update) {
     const snapshot = await transaction.get(reference);
     const current = normalizeSettings(snapshot.exists() ? snapshot.data() : null);
     const next = normalizeSettings(update(current));
-    transaction.set(reference, next);
+    // Compute diff: only update fields that actually changed
+    const updates = {};
+    if (next.accounts !== current.accounts) updates.accounts = next.accounts;
+    if (next.limit !== current.limit) updates.limit = next.limit;
+    if (next.displayCurrency !== current.displayCurrency) updates.displayCurrency = next.displayCurrency;
+    if (next.limitCurrency !== current.limitCurrency) updates.limitCurrency = next.limitCurrency;
+    if (next.budgetsCurrency !== current.budgetsCurrency) updates.budgetsCurrency = next.budgetsCurrency;
+    if (JSON.stringify(next.budgets) !== JSON.stringify(current.budgets)) updates.budgets = next.budgets;
+    if (JSON.stringify(next.recurring) !== JSON.stringify(current.recurring)) updates.recurring = next.recurring;
+    if (next.pinEnabled !== current.pinEnabled) updates.pinEnabled = next.pinEnabled;
+    if (next.pinHash !== current.pinHash) updates.pinHash = next.pinHash;
+    if (next.pinSalt !== current.pinSalt) updates.pinSalt = next.pinSalt;
+    if (Object.keys(updates).length > 0) {
+      transaction.update(reference, updates);
+    }
   });
 }
 
