@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "eslint src tests e2e *.config.js",
-    "test": "vitest run tests/data-model.test.js",
+    "test": "vitest run tests/data-model.test.js tests/fixes.test.js",
     "test:rules": "vitest run tests/firestore.rules.test.js",
     "test:e2e": "playwright test"
   },

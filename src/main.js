@@ -835,7 +835,7 @@ async function generateDueRecurringEntries() {
   recurringRunActive = true;
   try {
     for (let count = 0; count < 100; count += 1) {
-      if (!await repository.applyNextDueRecurringEntry(db, stateManager.activeUser.uid, today().slice(0, 7))) break;
+      if (!await repository.applyNextDueRecurringEntry(db, stateManager.activeUser.uid, today())) break;
     }
   } catch (error) {
     console.error("Could not generate due recurring entries", error);

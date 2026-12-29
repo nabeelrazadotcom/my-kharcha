@@ -122,6 +122,10 @@ function isValidMonth(value) {
   return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
+export function isRuleDue(rule, today) {
+  return `${rule.nextMonth}-${String(rule.day).padStart(2, "0")}` <= today;
+}
+
 export function calculateBalance(account, entries) {
   return account.start + entries.reduce((sum, entry) => {
     if (Number.isFinite(entry.amt) && entry.acc === account.id) {
