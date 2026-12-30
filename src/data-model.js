@@ -84,10 +84,21 @@ export function normalizeSettings(value) {
   const accountIds = new Set();
   const sourceAccounts = Array.isArray(value.accounts) ? value.accounts.slice(0, MAX_ACCOUNTS) : [];
   sourceAccounts.forEach((account) => {
-    if (!account || typeof account.id !== "string" || !account.id || accountIds.has(account.id)
-      || typeof account.name !== "string" || !Number.isFinite(account.start)
-      || (account.currency !== undefined && !isValidCurrency(account.currency))) return;
-    accounts.push(account);
+    if (!account || typeof account.id !== "string" || !account.id || accountIds.has(account.id)) return;
+    const parsedStart = Number(account.start);
+    const coerced = {
+      ...account,
+      name: typeof account.name === "string" ? account.name : String(account.name ?? "Account"),
+      start: Number.isFinite(parsedStart) ? parsedStart : 0,
+    };
+    if (account.currency !== undefined) {
+      const upper = typeof account.currency === "string" ? account.currency.toUpperCase() : "";
+      coerced.currency = isValidCurrency(upper) ? upper : "PKR";
+    }
+    if (account.archived !== undefined) {
+      coerced.archived = Boolean(account.archived);
+    }
+    accounts.push(coerced);
     accountIds.add(account.id);
   });
   const budgets = {};
@@ -115,6 +126,22 @@ export function normalizeSettings(value) {
     pinSalt: pinEnabled ? value.pinSalt : null,
     id: "settings",
   };
+}
+
+export function normalizeEntry(doc) {
+  if (!doc || typeof doc !== "object" || typeof doc.id !== "string" || !doc.id) return null;
+  if (!Object.prototype.hasOwnProperty.call(ENTRY_TYPES, doc.type)) return null;
+  const parsedAmt = Number(doc.amt);
+  const entry = {
+    ...doc,
+    amt: Number.isFinite(parsedAmt) ? parsedAmt : 0,
+  };
+  if (doc.toAmt !== undefined) {
+    const parsedToAmt = Number(doc.toAmt);
+    if (Number.isFinite(parsedToAmt)) entry.toAmt = parsedToAmt;
+    else delete entry.toAmt;
+  }
+  return entry;
 }
 
 /** Validates an entry object. */
@@ -248,9 +275,14 @@ export function validateBackup(backup) {
     || settings.recurring.some((rule) => !isValidRecurringRule(rule, accountIds)))) {
     return "The backup contains an invalid recurring item.";
   }
+  const entryIds = new Set();
   for (const entry of backup.entries) {
     const error = validateEntry(entry);
     if (error) return `Invalid backup entry: ${error}`;
+    if (entryIds.has(entry.id)) {
+      return "A backup contains duplicate entry identifiers.";
+    }
+    entryIds.add(entry.id);
     if (!accountIds.has(entry.acc) || (entry.to && !accountIds.has(entry.to))) {
       return "A backup entry refers to an account that is missing.";
     }

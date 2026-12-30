@@ -48,6 +48,9 @@ const ICONS = {
 let db = null;
 let repository = null;
 let unsubscribe = null;
+let subscriptionRetryTimer = null;
+let subscriptionBackoffMs = 1000;
+let subscriptionOutageNotified = false;
 const INITIAL_LOAD_DURATION_MS = 2000;
 let hasLoadedUserData = false;
 let initialLoadStartedAt = 0;
@@ -75,6 +78,7 @@ let pendingHeroAnimation = null;
 let analytics = null;
 let sentrySdk = null;
 let recurringRunActive = false;
+let restoring = false;
 let tabBarMounted = false;
 let settingsView = false;
 let tutorialStep = 0;
@@ -713,7 +717,7 @@ function loadDocuments(nextDocuments) {
   $("#view").setAttribute("aria-busy", "false");
   if (revealSourceRect) revealHomeFromLoader(revealSourceRect);
   void refreshFxRates();
-  void generateDueRecurringEntries();
+  if (!restoring) void generateDueRecurringEntries();
 }
 
 async function saveEntry(entry) {
@@ -1500,8 +1504,14 @@ async function importBackup(button) {
         }
         exportBackup();
         notify("Restoring your backup…");
-        await repository.restoreBackup(db, stateManager.activeUser.uid, backup, stateManager.documents);
+        restoring = true;
+        try {
+          await repository.restoreBackup(db, stateManager.activeUser.uid, backup, stateManager.documents);
+        } finally {
+          restoring = false;
+        }
         notify("Backup restored.", "success");
+        void generateDueRecurringEntries();
       } catch (error) {
         notify(error.message || "Could not restore that backup.", "error");
         console.error("Backup restore failed", error);
@@ -1928,6 +1938,10 @@ if (!auth) {
   $("#view-content").textContent = "Firebase is not configured. Update src/firebase-config.js, then reload.";
 } else {
   onAuthStateChanged(auth, async (user) => {
+    clearTimeout(subscriptionRetryTimer);
+    subscriptionRetryTimer = null;
+    subscriptionBackoffMs = 1000;
+    subscriptionOutageNotified = false;
     unsubscribe?.();
     unsubscribe = null;
     resetInitialLoader();
@@ -1977,17 +1991,40 @@ if (!auth) {
       db = database;
       repository = repositoryModule;
       if (!pinLock) pinLock = new PinLockController(auth, getPinLockRepositoryAdapter());
-      unsubscribe = repository.subscribeToUserData(db, user.uid, loadDocuments, (error) => {
-        if (hasLoadedUserData) {
-          notify("Live updates paused. Your loaded data is still available.", "error", 7000);
-          console.error("Firestore snapshot stopped after data loaded", error);
-          return;
-        }
-        resetInitialLoader();
-        $("#view").setAttribute("aria-busy", "false");
-        $("#view-content").innerHTML = loadFailure("Could not load your money. Check your connection or account access, then try again.");
-        console.error("Firestore snapshot failed", error);
-      });
+      const startSubscription = () => {
+        if (stateManager.activeUser?.uid !== user.uid) return;
+        unsubscribe?.();
+        unsubscribe = repository.subscribeToUserData(db, user.uid, (documents) => {
+          clearTimeout(subscriptionRetryTimer);
+          subscriptionRetryTimer = null;
+          subscriptionBackoffMs = 1000;
+          subscriptionOutageNotified = false;
+          loadDocuments(documents);
+        }, (error) => {
+          if (hasLoadedUserData) {
+            if (!subscriptionOutageNotified) {
+              subscriptionOutageNotified = true;
+              notify("Live updates paused. Reconnecting automatically…", "error", 7000);
+            }
+            console.error("Firestore snapshot stopped after data loaded", error);
+            unsubscribe?.();
+            unsubscribe = null;
+            const delay = subscriptionBackoffMs;
+            subscriptionBackoffMs = Math.min(subscriptionBackoffMs * 2, 30_000);
+            clearTimeout(subscriptionRetryTimer);
+            subscriptionRetryTimer = window.setTimeout(() => {
+              subscriptionRetryTimer = null;
+              startSubscription();
+            }, delay);
+            return;
+          }
+          resetInitialLoader();
+          $("#view").setAttribute("aria-busy", "false");
+          $("#view-content").innerHTML = loadFailure("Could not load your money. Check your connection or account access, then try again.");
+          console.error("Firestore snapshot failed", error);
+        });
+      };
+      startSubscription();
     } catch (error) {
       resetInitialLoader();
       $("#view").setAttribute("aria-busy", "false");
