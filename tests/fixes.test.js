@@ -1,19 +1,74 @@
 import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { isRuleDue, normalizeSettings, validateBackup, deepEqual, diffSettings } from "../src/data-model.js";
-import { restoreBackup } from "../src/firestore-repository.js";
+import {
+  createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
+} from "../src/data-model.js";
+import { restoreBackup, saveCategoryBudget, updateSettings } from "../src/firestore-repository.js";
+import { stateManager } from "../src/state-manager.js";
+
+const store = new Map();
+let commits = 0;
+let failOn = 0;
+let txnSets = 0;
+let txnUpdates = 0;
+let lastTxnUpdate = null;
+
+vi.mock("firebase/firestore", () => ({
+  collection: () => ({}),
+  doc: (_ref, id) => id,
+  writeBatch: () => {
+    const operations = [];
+    return {
+      set: (id, data) => operations.push(() => store.set(id, data)),
+      delete: (id) => operations.push(() => store.delete(id)),
+      commit: async () => {
+        commits += 1;
+        if (commits === failOn) throw new Error("network");
+        operations.forEach((run) => run());
+      },
+    };
+  },
+  deleteDoc: vi.fn(),
+  onSnapshot: vi.fn(),
+  runTransaction: vi.fn(async (_db, fn) => {
+    const keyFromRef = (ref) => {
+      if (typeof ref === "string") return ref.split("/").pop();
+      return ref?.id ?? "settings";
+    };
+    const fakeTxn = {
+      get: async (ref) => {
+        const key = keyFromRef(ref);
+        return {
+          exists: () => store.has(key),
+          data: () => store.get(key),
+        };
+      },
+      set: (ref, data) => {
+        txnSets += 1;
+        store.set(keyFromRef(ref), data);
+      },
+      update: (ref, upd) => {
+        const key = keyFromRef(ref);
+        if (!store.has(key)) throw new Error(`Document ${key} does not exist`);
+        txnUpdates += 1;
+        lastTxnUpdate = upd;
+        store.set(key, { ...store.get(key), ...upd });
+      },
+    };
+    return fn(fakeTxn);
+  }),
+  setDoc: vi.fn(),
+}));
 
 const entry = (id) => ({ id, type: "in", amt: 1, acc: "cash", date: "2026-12-01", note: "" });
-const settingsDoc = { id: "settings", accounts: [{ id: "cash", name: "Cash", start: 0 }], limit: 0 };
-const entryA = entry("a");
-const entryB = entry("b");
-const old = [settingsDoc, entryA, entryB];
-const defaultSettings = createDefaultSettings();
+const settings = { id: "settings", accounts: [{ id: "cash", name: "Cash", start: 0 }], limit: 0 };
+const backup = { format: "my-kharcha-backup", version: 1, settings, entries: [entry("a"), entry("b")] };
+const old = [settings, ...Array.from({ length: 900 }, (_, index) => entry(`old-${index}`))];
 
 const makeBackup = (count) => ({
   format: "my-kharcha-backup",
   version: 1,
-  settings: { ...settingsDoc },
+  settings: { ...settings },
   entries: Array.from({ length: count }, (_, i) => entry(`e-${i}`)),
 });
 
@@ -22,195 +77,189 @@ beforeEach(() => {
   old.forEach((item) => store.set(item.id, item));
   commits = 0;
   failOn = 0;
-});
-
-describe("diffSettings", () => {
-  it("reports only changed fields", () => {
-    const current = defaultSettings;
-    const next = { ...defaultSettings, limit: 100 };
-    expect(diffSettings(current, next)).toEqual({ limit: 100 });
-  });
-
-  it("ignores object key order in deep comparison", () => {
-    const a = { a: 1, b: 2 };
-    const b = { b: 2, a: 1 };
-    expect(deepEqual(a, b)).toBe(true);
-  });
-
-  it("detects deep differences", () => {
-    const a = { budgets: { food: 100 } };
-    const b = { budgets: { food: 200 } };
-    expect(diffSettings({ budgets: { food: 100 } }, b)).toEqual({ budgets: { food: 200 } });
-  });
-});
-
-describe("diffSettings should be exported and usable", () => {
-  it("is a function", () => {
-    expect(typeof diffSettings).toBe("function");
-  });
-
-  it("returns an object of changed fields", () => {
-    const current = defaultSettings;
-    const next = { ...defaultSettings, limit: 50, budgetsCurrency: "USD" };
-    const changed = diffSettings(current, next);
-    expect(changed).toHaveProperty("limit", 50);
-    expect(changed).toHaveProperty("budgetsCurrency", "USD");
-  });
+  txnSets = 0;
+  txnUpdates = 0;
+  lastTxnUpdate = null;
+  stateManager.reset();
 });
 
 describe("stagePendingDelete regression", () => {
-  it("excludes settings and both entries from tx after staging two deletes", async () => {
-    // Reset store with [settings, entryA, entryB]
+  it("excludes settings and both entries from tx after staging two deletes, and undo restores only one", () => {
+    const entryA = entry("a");
+    const entryB = entry("b");
+    stateManager.setDocuments([settings, entryA, entryB], { silent: true });
+
+    const timerA = setTimeout(() => {}, 1000);
+    const timerB = setTimeout(() => {}, 1000);
+    stateManager.stagePendingDelete("a", timerA);
+    stateManager.stagePendingDelete("b", timerB);
+
+    expect(stateManager.tx.map((item) => item.id)).toEqual([]);
+
+    stateManager.undoPendingDelete("a");
+    expect(stateManager.tx.map((item) => item.id)).toEqual(["a"]);
+    clearTimeout(timerB);
+  });
+});
+
+describe("deepEqual and diffSettings", () => {
+  it("compares objects recursively regardless of key order", () => {
+    expect(deepEqual({ a: 1, b: { x: 2, y: 3 } }, { b: { y: 3, x: 2 }, a: 1 })).toBe(true);
+    expect(deepEqual({ x: undefined }, { y: undefined })).toBe(false);
+    expect(deepEqual([1, 2], { 0: 1, 1: 2 })).toBe(false);
+  });
+
+  it("reports only changed settings fields", () => {
+    const current = createDefaultSettings();
+    const next = { ...current, limit: 5000, budgetsCurrency: "USD" };
+    expect(diffSettings(current, next)).toEqual({ limit: 5000, budgetsCurrency: "USD" });
+  });
+});
+
+describe("updateSettings", () => {
+  const fullConfigured = () => normalizeSettings({
+    id: "settings",
+    accounts: [{ id: "cash", name: "Cash", start: 100, currency: "PKR" }],
+    limit: 50000,
+    budgets: { Food: 12000 },
+    displayCurrency: "USD",
+    limitCurrency: "USD",
+    budgetsCurrency: "USD",
+    recurring: [],
+    pinEnabled: true,
+    pinHash: "a".repeat(64),
+    pinSalt: "pbkdf2:100000:0123456789abcdef",
+  });
+
+  it("preserves untouched fields on a rename-only change", async () => {
+    store.set("settings", fullConfigured());
+    await updateSettings({}, "u", (current) => ({
+      ...current,
+      accounts: current.accounts.map((acc) => ({ ...acc, name: "Wallet" })),
+    }));
+    const saved = store.get("settings");
+    expect(saved.accounts[0].name).toBe("Wallet");
+    expect(saved.limit).toBe(50000);
+    expect(saved.budgets).toEqual({ Food: 12000 });
+    expect(saved.displayCurrency).toBe("USD");
+    expect(saved.limitCurrency).toBe("USD");
+    expect(saved.budgetsCurrency).toBe("USD");
+    expect(saved.pinEnabled).toBe(true);
+    expect(saved.pinHash).toBe("a".repeat(64));
+    expect(lastTxnUpdate).toEqual({ accounts: [{ id: "cash", name: "Wallet", start: 100, currency: "PKR" }] });
+  });
+
+  it("creates the settings doc with set when it does not exist", async () => {
     store.clear();
-    old.forEach((item) => store.set(item.id, item));
-    
-    // Stage delete of A
-    const mgr = require("../src/state-manager.js").stateManager;
-    mgr.stagePendingDelete("a", setTimeout(() => {}, 1000));
-    
-    // Stage delete of B
-    mgr.stagePendingDelete("b", setTimeout(() => {}, 1000);
-    
-    // After both deletes, tx should be empty (no settings, no entries)
-    const state = mgr.getState();
-    const nonSettingsTx = state.tx.filter((item) => item.id !== "settings");
-    expect(nonSettingsTx).toHaveLength(0);
-    
-    // undoPendingDelete for A should restore only A
-    mgr.undoPendingDelete("a");
-    const stateAfterUndo = mgr.getState();
-    const remainingEntries = stateAfterUndo.tx.filter((item) => item.id !== "settings");
-    expect(remainingEntries).toHaveLength(1);
-    expect(remainingEntries[0].id).toBe("a");
+    await updateSettings({}, "u", (current) => ({
+      ...current,
+      accounts: [{ id: "acc-1", name: "Bank", start: 500, currency: "PKR" }],
+    }));
+    expect(txnSets).toBe(1);
+    expect(txnUpdates).toBe(0);
+    expect(store.get("settings").accounts).toHaveLength(1);
+  });
+
+  it("preserves concurrent server changes in untouched fields", async () => {
+    store.set("settings", { ...fullConfigured(), limit: 75000 });
+    await updateSettings({}, "u", (current) => ({
+      ...current,
+      displayCurrency: "EUR",
+    }));
+    const saved = store.get("settings");
+    expect(saved.limit).toBe(75000);
+    expect(saved.displayCurrency).toBe("EUR");
+    expect(lastTxnUpdate).toEqual({ displayCurrency: "EUR" });
+  });
+
+  it("performs no write for a no-op mutator", async () => {
+    store.set("settings", fullConfigured());
+    await updateSettings({}, "u", (current) => ({ ...current }));
+    expect(txnSets).toBe(0);
+    expect(txnUpdates).toBe(0);
+  });
+
+  it("persists changes to budgetsCurrency", async () => {
+    store.set("settings", fullConfigured());
+    await updateSettings({}, "u", (current) => ({ ...current, budgetsCurrency: "EUR" }));
+    expect(store.get("settings").budgetsCurrency).toBe("EUR");
+    expect(lastTxnUpdate).toEqual({ budgetsCurrency: "EUR" });
+  });
+
+  it("supports saveCategoryBudget under the unified full-object contract", async () => {
+    store.set("settings", fullConfigured());
+    await saveCategoryBudget({}, "u", "Bills", 8000, "USD");
+    const saved = store.get("settings");
+    expect(saved.budgets).toEqual({ Food: 12000, Bills: 8000 });
+    expect(saved.limit).toBe(50000);
+    expect(saved.pinEnabled).toBe(true);
   });
 });
 
 describe("rules match the saved settings", () => {
-  const store = new Map();
-  let commits = 0;
-  let failOn = 0;
+  it("allows every key the app writes", async () => {
+    const rules = await readFile(new URL("../firestore.rules", import.meta.url), "utf8");
+    const allowed = rules.match(/function validSettings[\s\S]*?hasOnly\(\[([\s\S]*?)\]\)/)[1];
+    Object.keys(normalizeSettings(null)).forEach((key) => expect(allowed).toContain(`'${key}'`));
+  });
+});
 
-  vi.mock("firebase/firestore", () => ({
-    collection: () => ({}),
-    doc: (_ref, id) => id,
-    writeBatch: () => {
-      const operations = [];
-      return {
-        set: (id, data) => operations.push(() => store.set(id, data)),
-        delete: (id) => operations.push(() => store.delete(id)),
-        commit: async () => {
-          commits += 1;
-          if (commits === failOn) throw new Error("network");
-          operations.forEach((run) => run());
-        },
-      };
-    },
-    deleteDoc: vi.fn(), onSnapshot: vi.fn(),
-    runTransaction: vi.fn(async (_, fn) => {
-      // fakeTxn.get(ref) returns exists and data from store
-      const fakeTxn = {
-        get: (ref) => {
-          const id = typeof ref === "string" ? ref : ref.id;
-          const exists = store.has(id);
-          const data = exists ? store.get(id) : null;
-          return { exists: () => exists, data: () => data };
-        },
-        set: (ref, data) => store.set(ref.id || ref, data),
-        update: (ref, upd) => {
-          const id = typeof ref === "string" ? ref : ref.id;
-          if (!store.has(id)) throw new Error("Document does not exist");
-          store.set(id, { ...store.get(id), ...upd });
-        },
-      };
-      return fn(fakeTxn);
-    }),
-    setDoc: vi.fn(),
-  }));
+describe("recurring items", () => {
+  it("are due only from their own date", () => {
+    const rule = { nextMonth: "2026-12", day: 28 };
+    expect(isRuleDue(rule, "2026-12-05")).toBe(false);
+    expect(isRuleDue(rule, "2026-12-28")).toBe(true);
+    expect(isRuleDue(rule, "2027-01-01")).toBe(true);
+  });
+});
 
-  const entry = (id) => ({ id, type: "in", amt: 1, acc: "cash", date: "2026-12-01", note: "" });
-  const settings = { id: "settings", accounts: [{ id: "cash", name: "Cash", start: 0 }], limit: 0 };
-  const backup = { format: "my-kharcha-backup", version: 1, settings, entries: [entry("a"), entry("b")] };
-  const old = [settings, ...Array.from({ length: 900 }, (_, index) => entry(`old-${index}`))];
-
-  const makeBackup = (count) => ({
-    format: "my-kharcha-backup",
-    version: 1,
-    settings: { ...settings },
-    entries: Array.from({ length: count }, (_, i) => entry(`e-${i}`)),
+describe("restore", () => {
+  it("replaces old data", async () => {
+    await restoreBackup({}, "u", backup, old);
+    expect(store.size).toBe(3);
   });
 
-  beforeEach(() => {
-    store.clear();
-    old.forEach((item) => store.set(item.id, item));
-    commits = 0;
-    failOn = 0;
+  it.each([1, 2])("leaves data unchanged when commit %i fails", async (number) => {
+    failOn = number;
+    await expect(restoreBackup({}, "u", backup, old)).rejects.toThrow("not changed");
+    expect([...store.keys()].sort()).toEqual(old.map((item) => item.id).sort());
   });
 
-  describe("allows every key the app writes", async () => {
-    it "allows every key the app writes", async () => {
-      const rules = await readFile(new URL("../firestore.rules", import.meta.url), "utf8");
-      const allowed = rules.match(/function validSettings[\s\S]*?hasOnly\(\[([\s\S]*?)\]\)/)[1];
-      Object.keys(normalizeSettings(null)).forEach((key) => expect(allowed).toContain(`'${key}'`));
-    });
+  it("keeps the new data when a later delete fails", async () => {
+    failOn = 3;
+    await expect(restoreBackup({}, "u", backup, old)).rejects.toThrow("some old entries remain");
+    expect([...store.values()].filter((item) => !item.id.startsWith("old-"))).toHaveLength(3);
   });
 
-  describe("recurring items", () => {
-    it "are due only from their own date", () => {
-      const rule = { nextMonth: "2026-12", day: 28 };
-      expect(isRuleDue(rule, "2026-12-05")).toBe(false);
-      expect(isRuleDue(rule, "2026-12-28")).toBe(true);
-      expect(isRuleDue(rule, "2027-01-01")).toBe(true);
-    });
+  it.each([499, 500, 600, 1000])("restores backups with %i entries", async (count) => {
+    const large = makeBackup(count);
+    expect(validateBackup(large)).toBeNull();
+    await restoreBackup({}, "u", large, old);
+    const stored = [...store.values()].filter((item) => !item.id.startsWith("old-"));
+    expect(stored).toHaveLength(count + 1);
   });
 
-  describe("restore", () => {
-    it "replaces old data", async () => {
-      await restoreBackup({}, "u", backup, old);
-      expect(store.size).toBe(3);
-    });
+  it("restores a backup with PIN fields but does not import the PIN credentials", async () => {
+    const withPin = {
+      ...makeBackup(3),
+      settings: {
+        ...makeBackup(3).settings,
+        pinEnabled: true,
+        pinHash: "f".repeat(64),
+        pinSalt: "pbkdf2:100000:deadbeef",
+      },
+    };
+    await restoreBackup({}, "u", withPin, old);
+    expect(store.get("settings")).toMatchObject({ pinEnabled: false, pinHash: null, pinSalt: null });
+  });
 
-    it.each([1, 2]) "leaves data unchanged when commit %i fails", async (number) => {
-      failOn = number;
-      await expect(restoreBackup({}, "u", backup, old)).rejects.toThrow("not changed");
-      expect([...store.keys()].sort()).toEqual(old.map((item) => item.id).sort());
-    });
-
-    it "keeps the new data when a later delete fails", async () => {
-      failOn = 3;
-      await expect(restoreBackup({}, "u", backup, old)).rejects.toThrow("some old entries remain");
-      expect([...store.values()].filter((item) => !item.id.startsWith("old-"))).toHaveLength(3);
-    });
-
-    it.each([499, 500, 600, 1000]) "restores backups with %i entries", async (count) => {
-      const large = makeBackup(count);
-      expect(validateBackup(large)).toBeNull();
-      await restoreBackup({}, "u", large, old);
-      const stored = [...store.values()].filter((item) => !item.id.startsWith("old-"));
-      expect(stored).toHaveLength(count + 1);
-    });
-
-    it "restores a backup with PIN fields but does not import the PIN credentials", async () => {
-      const withPin = {
-        ...makeBackup(3),
-        settings: {
-          ...makeBackup(3).settings,
-          pinEnabled: true,
-          pinHash: "f".repeat(64),
-          pinSalt: "pbkdf2:100000:deadbeef",
-        },
-      };
-      await restoreBackup({}, "u", withPin, old);
-      expect(store.get("settings")).toMatchObject({ pinEnabled: false, pinHash: null, pinSalt: null });
-    });
-
-    it "preserves the destination PIN settings when restoring", async () => {
-      const cleanBackup = makeBackup(2);
-      const destination = [
-        { ...settings, pinEnabled: true, pinHash: "b".repeat(64), pinSalt: "x".repeat(32) },
-        ...old.slice(1),
-      ];
-      await restoreBackup({}, "u", cleanBackup, destination);
-      expect(store.get("settings")).toMatchObject({ pinEnabled: true, pinHash: "b".repeat(64), pinSalt: "x".repeat(32) });
-    });
+  it("preserves the destination PIN settings when restoring", async () => {
+    const cleanBackup = makeBackup(2);
+    const destination = [
+      { ...settings, pinEnabled: true, pinHash: "b".repeat(64), pinSalt: "x".repeat(32) },
+      ...old.slice(1),
+    ];
+    await restoreBackup({}, "u", cleanBackup, destination);
+    expect(store.get("settings")).toMatchObject({ pinEnabled: true, pinHash: "b".repeat(64), pinSalt: "x".repeat(32) });
   });
 });

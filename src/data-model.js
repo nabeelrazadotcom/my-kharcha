@@ -14,13 +14,15 @@ export function withoutPinCredentials(settings) {
 /** Recursive deep equality check, ignoring object key order. */
 export function deepEqual(a, b) {
   if (a === b) return true;
-  if (a === null || b === null) return a === b;
-  if (typeof a !== typeof b) return false;
-  if (typeof a !== "object") return a === b;
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    return a.length === b.length && a.every((item, i) => deepEqual(item, b[i]));
+  }
   const keysA = Object.keys(a).sort();
   const keysB = Object.keys(b).sort();
   if (keysA.length !== keysB.length) return false;
-  return keysA.every((key, i) => deepEqual(a[key], b[key]));
+  return keysA.every((key, i) => key === keysB[i] && deepEqual(a[key], b[key]));
 }
 
 /** Returns only changed fields among known settings fields, using deepEqual. */
@@ -39,13 +41,6 @@ export function diffSettings(current, next) {
   return changed;
 }
 
-/** Removes PIN credentials from a settings snapshot before it travels in a backup. */
-export function withoutPinCredentials(settings) {
-  if (!settings || typeof settings !== "object") return settings;
-  const { pinHash, pinSalt, pinEnabled, ...rest } = settings;
-  if (pinHash === undefined && pinSalt === undefined && pinEnabled === undefined) return settings;
-  return { ...rest, pinEnabled: false, pinHash: null, pinSalt: null };
-}
 export const ENTRY_TYPES = {
   out: ["Spent", -1],
   in: ["Money received", 1],
@@ -112,6 +107,7 @@ export function normalizeSettings(value) {
   };
 }
 
+/** Validates an entry object. */
 export function validateEntry(entry) {
   if (!entry || typeof entry !== "object"
     || !Object.prototype.hasOwnProperty.call(ENTRY_TYPES, entry.type)) return "Choose a valid entry type.";
@@ -142,16 +138,19 @@ export function validateEntry(entry) {
   return null;
 }
 
+/** Checks if a date string is valid YYYY-MM-DD format. */
 export function isValidDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
+/** Checks if a value is a valid currency code. */
 export function isValidCurrency(value) {
   return typeof value === "string" && /^[A-Z0-9]{3,5}$/.test(value);
 }
 
+/** Checks if a recurring rule is valid. */
 export function isValidRecurringRule(rule, accountIds) {
   return Boolean(rule && typeof rule === "object" && typeof rule.id === "string" && rule.id && rule.id.length <= 80
     && ["out", "in"].includes(rule.type) && Number.isFinite(rule.amt) && rule.amt > 0
@@ -163,14 +162,17 @@ export function isValidRecurringRule(rule, accountIds) {
     && (rule.active === undefined || typeof rule.active === "boolean"));
 }
 
+/** Checks if a month string is valid YYYY-MM format. */
 function isValidMonth(value) {
   return typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
 }
 
+/** Checks if a rule is due based on today's date. */
 export function isRuleDue(rule, today) {
   return `${rule.nextMonth}-${String(rule.day).padStart(2, "0")}` <= today;
 }
 
+/** Calculates the balance for an account given its entries. */
 export function calculateBalance(account, entries) {
   return account.start + entries.reduce((sum, entry) => {
     if (Number.isFinite(entry.amt) && entry.acc === account.id) {
@@ -184,6 +186,7 @@ export function calculateBalance(account, entries) {
   }, 0);
 }
 
+/** Summarizes monthly spending from entries. */
 export function summarizeMonth(entries, month) {
   const expenses = entries.filter((entry) => entry.type === "out"
     && typeof entry.date === "string" && entry.date.startsWith(month) && Number.isFinite(entry.amt));
@@ -195,6 +198,7 @@ export function summarizeMonth(entries, month) {
   };
 }
 
+/** Validates a backup object structure. */
 export function validateBackup(backup) {
   if (!backup || backup.format !== "my-kharcha-backup" || backup.version !== 1
     || !Array.isArray(backup.entries)

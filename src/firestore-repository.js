@@ -61,18 +61,24 @@ export async function applyNextDueRecurringEntry(db, userId, today) {
   });
 }
 
-export async function updateSettings(db, userId, update) {
+/**
+ * Updates the user's settings inside a Firestore transaction.
+ * The `mutate` callback receives the normalized server `current` settings
+ * and must return the FULL next settings object (never a partial patch).
+ */
+export async function updateSettings(db, userId, mutate) {
   const reference = doc(db, `users/${userId}/items/settings`);
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(reference);
     const current = normalizeSettings(snapshot.exists() ? snapshot.data() : null);
-    // Mutator receives normalized current settings and must return a FULL next settings object.
-    // This ensures normalizeSettings fills in all defaults and no fields are silently dropped.
-    const next = normalizeSettings(update(current));
-    if (snapshot.exists()) {
-      transaction.update(reference, next);
-    } else {
+    const next = normalizeSettings(mutate(current));
+    if (!snapshot.exists()) {
       transaction.set(reference, next);
+      return;
+    }
+    const updates = diffSettings(current, next);
+    if (Object.keys(updates).length > 0) {
+      transaction.update(reference, updates);
     }
   });
 }
