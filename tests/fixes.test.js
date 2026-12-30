@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  MAX_BACKUP_ENTRIES, createBackup, createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
+  MAX_BACKUP_ENTRIES, calculateBalance, createBackup, createDefaultSettings, deepEqual, diffSettings,
+  isRuleDue, normalizeEntry, normalizeSettings, validateBackup,
 } from "../src/data-model.js";
-import { restoreBackup, saveCategoryBudget, updateSettings } from "../src/firestore-repository.js";
+import {
+  restoreBackup, saveCategoryBudget, subscribeToUserData, updateSettings,
+} from "../src/firestore-repository.js";
 import { resolvePinLockAction } from "../src/pin-lock.js";
 import { stateManager } from "../src/state-manager.js";
 
@@ -13,6 +16,9 @@ let failOn = 0;
 let txnSets = 0;
 let txnUpdates = 0;
 let lastTxnUpdate = null;
+
+let lastSnapshotNext = null;
+let lastSnapshotError = null;
 
 vi.mock("firebase/firestore", () => ({
   collection: () => ({}),
@@ -30,7 +36,11 @@ vi.mock("firebase/firestore", () => ({
     };
   },
   deleteDoc: vi.fn(),
-  onSnapshot: vi.fn(),
+  onSnapshot: vi.fn((_ref, onNext, onErr) => {
+    lastSnapshotNext = onNext;
+    lastSnapshotError = onErr;
+    return vi.fn();
+  }),
   runTransaction: vi.fn(async (_db, fn) => {
     const keyFromRef = (ref) => {
       if (typeof ref === "string") return ref.split("/").pop();
@@ -81,6 +91,8 @@ beforeEach(() => {
   txnSets = 0;
   txnUpdates = 0;
   lastTxnUpdate = null;
+  lastSnapshotNext = null;
+  lastSnapshotError = null;
   stateManager.reset();
 });
 
@@ -385,5 +397,88 @@ describe("restore", () => {
     ];
     await restoreBackup({}, "u", cleanBackup, destination);
     expect(store.get("settings")).toMatchObject({ pinEnabled: false, pinHash: null, pinSalt: null });
+  });
+
+  it("preserves deterministic rec_ entry IDs on restore", async () => {
+    const recEntry = { ...entry("rec_rent_2026-12"), type: "in" };
+    const withRec = {
+      format: "my-kharcha-backup",
+      version: 1,
+      settings: { ...settings },
+      entries: [recEntry, entry("manual-1")],
+    };
+    await restoreBackup({}, "u", withRec, old);
+    expect(store.has("rec_rent_2026-12")).toBe(true);
+    expect(store.get("rec_rent_2026-12").id).toBe("rec_rent_2026-12");
+  });
+
+  it("rejects backups with duplicate entry IDs", () => {
+    const dup = {
+      format: "my-kharcha-backup",
+      version: 1,
+      settings: { ...settings },
+      entries: [entry("same"), entry("same")],
+    };
+    expect(validateBackup(dup)).toMatch(/duplicate entry/i);
+  });
+});
+
+describe("legacy coercion (Task E)", () => {
+  it("coerces malformed legacy accounts without dropping valid IDs and drops missing/duplicate IDs", () => {
+    const normalized = normalizeSettings({
+      accounts: [
+        { id: "a1", name: null, start: "250", currency: "usd", archived: 1, extra: "keep" },
+        { id: "a2", name: "Old", currency: "INVALID!" },
+        { id: "a1", name: "Duplicate", start: 99 },
+        { id: "", name: "Missing id", start: 50 },
+      ],
+    });
+    expect(normalized.accounts).toHaveLength(2);
+    expect(normalized.accounts[0]).toMatchObject({
+      id: "a1", name: "Account", start: 250, currency: "USD", archived: true, extra: "keep",
+    });
+    expect(normalized.accounts[1]).toMatchObject({
+      id: "a2", name: "Old", start: 0, currency: "PKR",
+    });
+  });
+
+  it("normalizes legacy string amounts on entries and drops unreferenceable docs", () => {
+    const coerced = normalizeEntry({ id: "e1", type: "in", amt: "100", acc: "a1", extra: true });
+    expect(coerced).toEqual({ id: "e1", type: "in", amt: 100, acc: "a1", extra: true });
+    expect(calculateBalance({ id: "a1", start: 0 }, [coerced])).toBe(100);
+
+    const transfer = normalizeEntry({ id: "e2", type: "move", amt: "50", toAmt: "12.5", acc: "a1", to: "a2" });
+    expect(transfer.toAmt).toBe(12.5);
+    expect(normalizeEntry({ id: "", type: "in", amt: 10 })).toBeNull();
+    expect(normalizeEntry({ id: "e3", type: "unknown", amt: 10 })).toBeNull();
+  });
+});
+
+describe("subscribeToUserData (Task G)", () => {
+  it("ignores an empty fromCache first snapshot and applies normalized entries from the next snapshot", () => {
+    const onData = vi.fn();
+    const onError = vi.fn();
+    subscribeToUserData({}, "u", onData, onError);
+
+    lastSnapshotNext({ empty: true, metadata: { fromCache: true }, docs: [] });
+    expect(onData).not.toHaveBeenCalled();
+
+    lastSnapshotNext({
+      empty: false,
+      metadata: { fromCache: false },
+      docs: [
+        { id: "settings", data: () => ({ accounts: [{ id: "cash", name: "Cash", start: 0 }] }) },
+        { id: "e1", data: () => ({ type: "in", amt: "42", acc: "cash", date: "2026-12-01", note: "" }) },
+        { id: "bad", data: () => ({ type: "nope", amt: 5 }) },
+      ],
+    });
+    expect(onData).toHaveBeenCalledTimes(1);
+    const docs = onData.mock.calls[0][0];
+    expect(docs).toHaveLength(2);
+    expect(docs[1].amt).toBe(42);
+
+    const boom = new Error("offline");
+    lastSnapshotError(boom);
+    expect(onError).toHaveBeenCalledWith(boom);
   });
 });

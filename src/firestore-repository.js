@@ -2,14 +2,31 @@ import {
   collection, deleteDoc, doc, onSnapshot, runTransaction, setDoc, writeBatch,
 } from "firebase/firestore";
 import {
-  CATEGORY_NAMES, validateEntry, validateBackup, normalizeSettings, isRuleDue, withoutPinCredentials,
+  CATEGORY_NAMES, validateEntry, validateBackup, normalizeEntry, normalizeSettings, isRuleDue, withoutPinCredentials,
   diffSettings,
 } from "./data-model.js";
 
 export function subscribeToUserData(db, userId, onData, onError) {
   const path = `users/${userId}/items`;
+  let hasReceivedSnapshot = false;
   return onSnapshot(collection(db, path), (snapshot) => {
-    onData(snapshot.docs.map((item) => ({ ...item.data(), id: item.id })));
+    // Trade-off: on a fresh profile's first offline launch, showing loading/retry
+    // is safer than treating an empty cached snapshot as real (empty) user data.
+    if (!hasReceivedSnapshot && snapshot.empty && snapshot.metadata?.fromCache) {
+      return;
+    }
+    hasReceivedSnapshot = true;
+    const documents = [];
+    for (const item of snapshot.docs) {
+      const raw = { ...item.data(), id: item.id };
+      if (item.id === "settings") {
+        documents.push(raw);
+      } else {
+        const normalized = normalizeEntry(raw);
+        if (normalized) documents.push(normalized);
+      }
+    }
+    onData(documents);
   }, onError);
 }
 
@@ -97,7 +114,10 @@ export async function restoreBackup(db, userId, backup, currentDocuments) {
     pinSalt: currentSettingsDoc?.pinSalt ?? null,
     pinEnabled: Boolean(currentSettingsDoc?.pinEnabled),
   };
-  const added = backup.entries.map((entry) => ({ ...entry, id: crypto.randomUUID() }));
+  const added = backup.entries.map((entry) => ({
+    ...entry,
+    id: entry.id?.startsWith("rec_") ? entry.id : crypto.randomUUID(),
+  }));
   const commit = async (operations) => {
     const batch = writeBatch(db);
     operations.forEach((apply) => apply(batch));
