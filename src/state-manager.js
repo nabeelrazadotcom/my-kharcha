@@ -98,8 +98,8 @@ class StateManager {
     if (!silent) this.notifyListeners();
   }
 
-  updateOptimisticSettings(nextState, { silent = false } = {}) {
-    this.state = normalizeSettings(nextState);
+  updateOptimisticSettings(nextState, { silent = false, trusted = false } = {}) {
+    this.state = trusted ? nextState : normalizeSettings(nextState);
     if (!silent) this.notifyListeners();
   }
 

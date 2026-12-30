@@ -798,7 +798,7 @@ async function saveSettings(nextState = stateManager.state) {
   stateManager.setSettingsWriteActive(true, { silent: true });
   const previousState = stateManager.state;
   const optimisticState = normalizeSettings(nextState);
-  stateManager.updateOptimisticSettings(optimisticState);
+  stateManager.updateOptimisticSettings(optimisticState, { trusted: true });
   notify("Saving settings…", "loading", 0);
   try {
     await repository.updateSettings(db, stateManager.activeUser.uid, (current) => ({
@@ -817,7 +817,7 @@ async function saveSettings(nextState = stateManager.state) {
     notify("Settings saved.", "success");
   } catch (error) {
     if (stateManager.state === optimisticState) {
-      stateManager.updateOptimisticSettings(previousState, { silent: true });
+      stateManager.updateOptimisticSettings(previousState, { silent: true, trusted: true });
     }
     console.error("Settings save failed", error);
     notify("");

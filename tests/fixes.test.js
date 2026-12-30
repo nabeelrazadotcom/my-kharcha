@@ -113,6 +113,53 @@ describe("resolvePinLockAction (Task C)", () => {
   });
 });
 
+describe("updateOptimisticSettings (Task D)", () => {
+  it("normalizes by default and preserves identity when trusted is true", () => {
+    const raw = { ...createDefaultSettings(), limit: -50 };
+    stateManager.updateOptimisticSettings(raw, { silent: true });
+    expect(stateManager.state).not.toBe(raw);
+    expect(stateManager.state.limit).toBe(0);
+
+    const trustedNext = normalizeSettings({ ...createDefaultSettings(), limit: 12000 });
+    stateManager.updateOptimisticSettings(trustedNext, { silent: true, trusted: true });
+    expect(stateManager.state).toBe(trustedNext);
+  });
+
+  it("rolls back to previous settings on failed write when state identity matches", async () => {
+    const previous = normalizeSettings({ ...createDefaultSettings(), limit: 5000 });
+    stateManager.updateOptimisticSettings(previous, { silent: true, trusted: true });
+    const optimistic = normalizeSettings({ ...previous, limit: 9000 });
+    stateManager.updateOptimisticSettings(optimistic, { silent: true, trusted: true });
+
+    const failingSave = async () => {
+      throw new Error("offline");
+    };
+    await expect(failingSave().catch((error) => {
+      if (stateManager.state === optimistic) {
+        stateManager.updateOptimisticSettings(previous, { silent: true, trusted: true });
+      }
+      throw error;
+    })).rejects.toThrow("offline");
+
+    expect(stateManager.state).toBe(previous);
+    expect(stateManager.state.limit).toBe(5000);
+  });
+
+  it("does not overwrite newer state on rollback if state changed concurrently", () => {
+    const previous = normalizeSettings({ ...createDefaultSettings(), limit: 5000 });
+    const optimistic = normalizeSettings({ ...previous, limit: 9000 });
+    const newer = normalizeSettings({ ...previous, limit: 15000 });
+    stateManager.updateOptimisticSettings(optimistic, { silent: true, trusted: true });
+    stateManager.updateOptimisticSettings(newer, { silent: true, trusted: true });
+
+    if (stateManager.state === optimistic) {
+      stateManager.updateOptimisticSettings(previous, { silent: true, trusted: true });
+    }
+    expect(stateManager.state).toBe(newer);
+    expect(stateManager.state.limit).toBe(15000);
+  });
+});
+
 describe("stagePendingDelete regression", () => {
   it("excludes settings and both entries from tx after staging two deletes, and undo restores only one", () => {
     const entryA = entry("a");
