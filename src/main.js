@@ -708,7 +708,7 @@ function loadDocuments(nextDocuments) {
   seedCachedFxRates();
   render();
   if (!pinLock && repository) pinLock = new PinLockController(auth, getPinLockRepositoryAdapter());
-  if (pinLock) void pinLock.setContext(stateManager.activeUser, stateManager.state);
+  if (pinLock) void pinLock.setContext(stateManager.activeUser, stateManager.state, { settingsLoaded: true });
   $("#add").disabled = stateManager.state.accounts.every((account) => account.archived);
   $("#view").setAttribute("aria-busy", "false");
   if (revealSourceRect) revealHomeFromLoader(revealSourceRect);
@@ -1673,7 +1673,7 @@ document.addEventListener("click", async (event) => {
     });
   if (button.id === "pin-settings") {
     if (!pinLock) pinLock = new PinLockController(auth, getPinLockRepositoryAdapter());
-    void pinLock.setContext(stateManager.activeUser, stateManager.state);
+    void pinLock.setContext(stateManager.activeUser, stateManager.state, { settingsLoaded: true });
     if (stateManager.state.pinEnabled) {
       if (window.confirm("Turn off your security PIN? You will not be asked for it when opening Kharcha.")) {
         await runButtonAction(button, "Turning off PIN…", async () => {
@@ -1958,7 +1958,7 @@ if (!auth) {
       showSignIn();
       return;
     }
-    if (pinLock) await pinLock.setContext(user, stateManager.state);
+    if (pinLock) await pinLock.setContext(user, stateManager.state, { settingsLoaded: false });
     void mountLiquidTabBar();
     if (import.meta.env.VITE_GOOGLE_CLIENT_ID) {
       void prepareGoogleDriveBackup().catch((error) => console.error("Google Drive setup did not load", error));
