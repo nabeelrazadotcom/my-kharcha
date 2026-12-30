@@ -1432,21 +1432,37 @@ async function setErrorMonitoringConsent(enabled) {
   render();
 }
 
+function isBackupVeryLarge(backup) {
+  const bytes = new TextEncoder().encode(JSON.stringify(backup)).length;
+  return bytes > MAX_BACKUP_FILE_BYTES * 0.8;
+}
+
 function exportBackup() {
   const backup = createBackup(stateManager.state, stateManager.tx);
-  const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
+  const json = JSON.stringify(backup);
+  const isLarge = new TextEncoder().encode(json).length > MAX_BACKUP_FILE_BYTES * 0.8;
+  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
   link.download = `my-kharcha-${today()}.json`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  notify("Backup downloaded.", "success");
+  notify(
+    isLarge ? "Backup downloaded. Warning: this backup is very large." : "Backup downloaded.",
+    isLarge ? "info" : "success",
+  );
 }
 
 async function backUpToGoogleDrive() {
   try {
-    const file = await uploadBackupToGoogleDrive(import.meta.env.VITE_GOOGLE_CLIENT_ID, createBackup(stateManager.state, stateManager.tx));
-    notify(`Backup saved to Google Drive as ${file.name}.`, "success");
+    const backup = createBackup(stateManager.state, stateManager.tx);
+    const isLarge = isBackupVeryLarge(backup);
+    if (isLarge) notify("Warning: this backup is very large. Uploading to Google Drive…", "info");
+    const file = await uploadBackupToGoogleDrive(import.meta.env.VITE_GOOGLE_CLIENT_ID, backup);
+    notify(
+      isLarge ? `Backup saved to Google Drive as ${file.name}. Warning: this backup is very large.` : `Backup saved to Google Drive as ${file.name}.`,
+      isLarge ? "info" : "success",
+    );
   } catch (error) {
     notify(error.message || "Could not back up to Google Drive.", "error");
     console.error("Google Drive backup failed", error);
@@ -1472,7 +1488,7 @@ async function importBackup(button) {
       try {
         notify("Checking your backup…");
         if (file.size > MAX_BACKUP_FILE_BYTES) {
-          throw new Error("Backup files must be smaller than 2 MB.");
+          throw new Error(`Backup files must be smaller than ${Math.round(MAX_BACKUP_FILE_BYTES / 1_000_000)} MB.`);
         }
         const backup = JSON.parse(await file.text());
         const validationError = validateBackup(backup);

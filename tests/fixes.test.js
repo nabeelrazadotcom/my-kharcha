@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createBackup, createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
+  MAX_BACKUP_ENTRIES, createBackup, createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
 } from "../src/data-model.js";
 import { restoreBackup, saveCategoryBudget, updateSettings } from "../src/firestore-repository.js";
 import { stateManager } from "../src/state-manager.js";
@@ -231,12 +231,29 @@ describe("restore", () => {
     expect([...store.values()].filter((item) => !item.id.startsWith("old-"))).toHaveLength(3);
   });
 
-  it.each([499, 500, 600, 1000])("restores backups with %i entries", async (count) => {
+  it.each([499, 500, 600, 1000, 5000])("validates and restores backups with %i entries", async (count) => {
     const large = makeBackup(count);
     expect(validateBackup(large)).toBeNull();
     await restoreBackup({}, "u", large, old);
     const stored = [...store.values()].filter((item) => !item.id.startsWith("old-"));
     expect(stored).toHaveLength(count + 1);
+  });
+
+  it("rejects backups exceeding MAX_BACKUP_ENTRIES before per-entry validation", () => {
+    const oversized = {
+      format: "my-kharcha-backup",
+      version: 1,
+      settings: { ...settings },
+      entries: Array.from({ length: MAX_BACKUP_ENTRIES + 1 }, () => null),
+    };
+    expect(validateBackup(oversized)).toMatch(/no more than/i);
+  });
+
+  it("restores a backup with 10,000 entries", async () => {
+    const large = makeBackup(10_000);
+    await restoreBackup({}, "u", large, old);
+    const stored = [...store.values()].filter((item) => !item.id.startsWith("old-"));
+    expect(stored).toHaveLength(10_001);
   });
 
   it("restores a backup with PIN fields but does not import the PIN credentials", async () => {
