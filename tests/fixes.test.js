@@ -4,6 +4,7 @@ import {
   MAX_BACKUP_ENTRIES, createBackup, createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
 } from "../src/data-model.js";
 import { restoreBackup, saveCategoryBudget, updateSettings } from "../src/firestore-repository.js";
+import { resolvePinLockAction } from "../src/pin-lock.js";
 import { stateManager } from "../src/state-manager.js";
 
 const store = new Map();
@@ -81,6 +82,35 @@ beforeEach(() => {
   txnUpdates = 0;
   lastTxnUpdate = null;
   stateManager.reset();
+});
+
+describe("resolvePinLockAction (Task C)", () => {
+  it("waits before settings load and prompts once PIN-enabled settings arrive", () => {
+    const user = { uid: "u1" };
+    // First sign-in before Firestore settings arrive (defaults have pinEnabled: false)
+    expect(resolvePinLockAction({ user, settings: createDefaultSettings(), settingsLoaded: false, unlocked: false, mode: null }))
+      .toBe("wait");
+    // Settings arrive with PIN enabled -> prompt must appear
+    expect(resolvePinLockAction({ user, settings: { pinEnabled: true }, settingsLoaded: true, unlocked: false, mode: null }))
+      .toBe("prompt");
+    // Once unlocked or already showing unlock/setup/recovery -> no duplicate prompt
+    expect(resolvePinLockAction({ user, settings: { pinEnabled: true }, settingsLoaded: true, unlocked: true, mode: null }))
+      .toBe("noop");
+    expect(resolvePinLockAction({ user, settings: { pinEnabled: true }, settingsLoaded: true, unlocked: false, mode: "unlock" }))
+      .toBe("noop");
+    // Sign out resets, second sign-in waits and prompts again
+    expect(resolvePinLockAction({ user: null, settings: null, settingsLoaded: false, unlocked: true, mode: null }))
+      .toBe("reset");
+    expect(resolvePinLockAction({ user, settings: createDefaultSettings(), settingsLoaded: false, unlocked: false, mode: null }))
+      .toBe("wait");
+    expect(resolvePinLockAction({ user, settings: { pinEnabled: true }, settingsLoaded: true, unlocked: false, mode: null }))
+      .toBe("prompt");
+  });
+
+  it("unlocks only when settings have loaded with PIN disabled", () => {
+    expect(resolvePinLockAction({ user: { uid: "u1" }, settings: { pinEnabled: false }, settingsLoaded: true, unlocked: false, mode: null }))
+      .toBe("unlock");
+  });
 });
 
 describe("stagePendingDelete regression", () => {

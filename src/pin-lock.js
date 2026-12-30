@@ -160,6 +160,15 @@ function buildDotsHtml() {
   </div>`;
 }
 
+export function resolvePinLockAction({ user, settings, settingsLoaded = false, unlocked = false, mode = null }) {
+  if (!user) return "reset";
+  if (!settingsLoaded) return "wait";
+  if (settings?.pinEnabled) {
+    return !unlocked && !["unlock", "recovery", "setup"].includes(mode) ? "prompt" : "noop";
+  }
+  return "unlock";
+}
+
 export class PinLockController {
   constructor(auth, repository) {
     this.auth = auth;
@@ -388,11 +397,19 @@ export class PinLockController {
     this.dialog.focus({ preventScroll: true });
   }
 
-  async setContext(user, settings) {
+  async setContext(user, settings, { settingsLoaded = false } = {}) {
     this.user = user;
     this.settings = settings;
 
-    if (!user) {
+    const action = resolvePinLockAction({
+      user,
+      settings,
+      settingsLoaded,
+      unlocked: this.unlocked,
+      mode: this.mode,
+    });
+
+    if (action === "reset") {
       this.unlocked = false;
       this.failedAttempts = 0;
       this.lockoutUntil = 0;
@@ -405,15 +422,16 @@ export class PinLockController {
       return;
     }
 
-    if (settings?.pinEnabled) {
-      if (!this.unlocked && !["unlock", "recovery", "setup"].includes(this.mode)) {
-        await this.promptUnlock();
-      }
-    } else {
-      this.unlocked = true;
-      if (this.dialog.open && this.mode === "unlock") {
-        this.animateClose();
-      }
+    if (action === "wait" || action === "noop") return;
+
+    if (action === "prompt") {
+      await this.promptUnlock();
+      return;
+    }
+
+    this.unlocked = true;
+    if (this.dialog.open && this.mode === "unlock") {
+      this.animateClose();
     }
   }
 
