@@ -11,6 +11,16 @@ export function withoutPinCredentials(settings) {
   return { ...rest, pinEnabled: false, pinHash: null, pinSalt: null };
 }
 
+export function createBackup(settings, entries, exportedAt = new Date().toISOString()) {
+  return {
+    format: "my-kharcha-backup",
+    version: 1,
+    exportedAt,
+    settings: withoutPinCredentials(settings),
+    entries,
+  };
+}
+
 /** Recursive deep equality check, ignoring object key order. */
 export function deepEqual(a, b) {
   if (a === b) return true;

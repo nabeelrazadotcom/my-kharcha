@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
+  createBackup, createDefaultSettings, deepEqual, diffSettings, isRuleDue, normalizeSettings, validateBackup,
 } from "../src/data-model.js";
 import { restoreBackup, saveCategoryBudget, updateSettings } from "../src/firestore-repository.js";
 import { stateManager } from "../src/state-manager.js";
@@ -253,6 +253,26 @@ describe("restore", () => {
     expect(store.get("settings")).toMatchObject({ pinEnabled: false, pinHash: null, pinSalt: null });
   });
 
+  it("strips PIN credentials in createBackup output", () => {
+    const pinHash = "c".repeat(64);
+    const pinSalt = "pbkdf2:100000:0123456789abcdef";
+    const backupWithPin = createBackup(
+      { ...settings, pinEnabled: true, pinHash, pinSalt },
+      [entry("a")],
+      "2026-12-30T00:00:00.000Z",
+    );
+    const serialized = JSON.stringify(backupWithPin);
+    expect(backupWithPin).toMatchObject({
+      format: "my-kharcha-backup",
+      version: 1,
+      exportedAt: "2026-12-30T00:00:00.000Z",
+      settings: { pinEnabled: false, pinHash: null, pinSalt: null },
+      entries: [entry("a")],
+    });
+    expect(serialized).not.toContain(pinHash);
+    expect(serialized).not.toContain(pinSalt);
+  });
+
   it("preserves the destination PIN settings when restoring", async () => {
     const cleanBackup = makeBackup(2);
     const destination = [
@@ -261,5 +281,15 @@ describe("restore", () => {
     ];
     await restoreBackup({}, "u", cleanBackup, destination);
     expect(store.get("settings")).toMatchObject({ pinEnabled: true, pinHash: "b".repeat(64), pinSalt: "x".repeat(32) });
+  });
+
+  it("disables PIN when destination salt is shorter than 16 characters", async () => {
+    const cleanBackup = makeBackup(2);
+    const destination = [
+      { ...settings, pinEnabled: true, pinHash: "b".repeat(64), pinSalt: "short-salt" },
+      ...old.slice(1),
+    ];
+    await restoreBackup({}, "u", cleanBackup, destination);
+    expect(store.get("settings")).toMatchObject({ pinEnabled: false, pinHash: null, pinSalt: null });
   });
 });

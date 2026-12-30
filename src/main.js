@@ -12,7 +12,7 @@ import { PinLockController } from "./pin-lock.js";
 import { stateManager } from "./state-manager.js";
 import {
   CATEGORY_NAMES, ENTRY_TYPES, MAX_ACCOUNTS, MAX_BACKUP_FILE_BYTES, calculateBalance,
-  normalizeSettings, summarizeMonth, validateEntry, validateBackup,
+  createBackup, normalizeSettings, summarizeMonth, validateEntry, validateBackup,
 } from "./data-model.js";
 
 const $ = (selector) => document.querySelector(selector);
@@ -1432,18 +1432,8 @@ async function setErrorMonitoringConsent(enabled) {
   render();
 }
 
-function createBackup() {
-  return {
-    format: "my-kharcha-backup",
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    settings: stateManager.state,
-    entries: stateManager.tx,
-  };
-}
-
 function exportBackup() {
-  const backup = createBackup();
+  const backup = createBackup(stateManager.state, stateManager.tx);
   const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
@@ -1455,7 +1445,7 @@ function exportBackup() {
 
 async function backUpToGoogleDrive() {
   try {
-    const file = await uploadBackupToGoogleDrive(import.meta.env.VITE_GOOGLE_CLIENT_ID, createBackup());
+    const file = await uploadBackupToGoogleDrive(import.meta.env.VITE_GOOGLE_CLIENT_ID, createBackup(stateManager.state, stateManager.tx));
     notify(`Backup saved to Google Drive as ${file.name}.`, "success");
   } catch (error) {
     notify(error.message || "Could not back up to Google Drive.", "error");
